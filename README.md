@@ -2,19 +2,35 @@
 
 A lightweight, self-hosted server management panel with AI agent integration.
 
-**v1.0.1 source preview.** This repository includes a portable implementation and the newer native Linux panel under [native/](native/), including the aligned overview cards, site picker and sidebar styling. See the [native build guide](native/README.md) for the native upload UI limits and required host integration. It does not include an official production installer, update package, credentials, deployment configuration, or business data. Do not use the source preview to replace an existing installation.
+**v1.0.1 · First public source release**
 
-## Build the portable preview
+[简体中文](README.zh-CN.md) · [Release notes](RELEASE-NOTES.md) · [License](LICENSE)
 
-Use Go 1.25 or newer. Python 3 with SQLite support is required for the local preview runtime.
+This release ships the portable implementation and the [native Linux panel](native/). The source builds without production secrets. The portable implementation can be evaluated locally; the native panel requires separate host services, owner setup and TLS. An official production installer and signed update channel are not included. Do not use this release to overwrite a running OPS installation.
 
-    go test -mod=readonly ./...
-    go build -mod=readonly -o ops ./cmd/ops
-    go build -mod=readonly -o ops-agent ./cmd/ops-agent
-    ./ops --help
+## Build from source
 
-Use an isolated test machine. Never expose the local preview to the public internet.
+With Go 1.25 or newer:
 
-## License
+```sh
+go test -mod=readonly ./...
+go build -mod=readonly -o ops ./cmd/ops
+go build -mod=readonly -o ops-agent ./cmd/ops-agent
+./ops --help
+```
 
-Project source is available under the [PolyForm Noncommercial License 1.0.0](LICENSE). Commercial use outside the scope of that license requires separate permission. Third-party components retain their own licenses; see [Third-Party Notices](THIRD_PARTY_NOTICES.md).
+### Try the portable panel locally
+
+In Bash on an isolated Linux machine with Python 3 and its SQLite module, set a unique owner password at the prompt. Open the loopback address printed by OPS and sign in as `open`.
+
+```bash
+state_dir="$(mktemp -d)/state"
+read -r -s -p 'OPS owner password: ' ops_password; printf '\n'
+printf '%s\n' "$ops_password" | ./ops -state "$state_dir" -initialize -owner open
+unset ops_password
+./ops -state "$state_dir"
+```
+
+For the native build, see [Linux panel build instructions](native/README.md). Use an isolated environment. Do not expose the local evaluation instance to the public internet.
+
+Project source is available under the [PolyForm Noncommercial License 1.0.0](LICENSE). Commercial use outside the scope of that license requires separate permission. See [third-party notices](THIRD_PARTY_NOTICES.md).

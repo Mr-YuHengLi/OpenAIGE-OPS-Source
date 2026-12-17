@@ -1,5 +1,36 @@
 # OpenAIGE OPS
 
-轻量化自托管服务器管理面板，支持接入 AI 智能体。此处仅提供 v1.0.1 源码预览，不是生产安装包。根目录为本地预览，native/ 是包含新版概览和选站控件的 Linux 面板。新版概览在桌面左右对齐，在手机上依次显示。站点上传限制见 [原生面板构建说明](native/README.md)，这里只提供原生界面，不包含部署所需的宿主执行服务。云端接入与官方更新包未提供。请仅在独立测试环境验证，不要替换现有线上安装。
+轻量、自托管的服务器运维面板，支持接入 AI 智能体。
 
-[构建说明（English）](README.md) · [非商业许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
+**v1.0.1 · 首次正式公开源码**
+
+[English](README.md) · [版本说明](RELEASE-NOTES.md) · [许可证](LICENSE)
+
+仓库包含便携实现和 [Linux 原生面板](native/)。便携实现可在隔离环境体验；原生版可独立编译，但运行需要另配主机服务、所有者账号和 TLS。此版本不提供生产安装器、签名更新包、线上配置、凭据或业务数据。请勿用此源码包直接覆盖现有线上安装。
+
+## 从源码构建
+
+使用 Go 1.25 或更新版本：
+
+```sh
+go test -mod=readonly ./...
+go build -mod=readonly -o ops ./cmd/ops
+go build -mod=readonly -o ops-agent ./cmd/ops-agent
+./ops --help
+```
+
+### 本地体验便携版
+
+在带有 Python 3 和 SQLite 模块的独立 Linux 环境中，用 Bash 执行以下命令。输入一条单独使用的所有者密码，然后打开 OPS 打印的本地地址，用 `open` 登录。
+
+```bash
+state_dir="$(mktemp -d)/state"
+read -r -s -p 'OPS owner password: ' ops_password; printf '\n'
+printf '%s\n' "$ops_password" | ./ops -state "$state_dir" -initialize -owner open
+unset ops_password
+./ops -state "$state_dir"
+```
+
+原生版单独构建，请见 [Linux 原生面板说明](native/README.md)。本地体验实例不要暴露到公网。
+
+项目源码采用 [PolyForm Noncommercial 1.0.0](LICENSE)。超出该许可范围的商业使用需要另行授权。第三方组件仍按各自的许可授权，见[第三方声明](THIRD_PARTY_NOTICES.md)。
