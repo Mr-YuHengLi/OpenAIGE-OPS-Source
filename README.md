@@ -2,7 +2,7 @@
 
 A lightweight, self-hosted server management panel with AI agent integration.
 
-**v1.0.1 source preview.** This repository includes a portable implementation and the newer native Linux panel under [native/](native/), including the overview and site picker. It does not include an official production installer, update package, credentials, deployment configuration, or business data. Do not use the source preview to replace an existing installation.
+**v1.0.1 source preview.** This repository includes a portable implementation and the newer native Linux panel under [native/](native/), including the aligned overview cards, site picker and sidebar styling. See the [native build guide](native/README.md) for the native upload UI limits and required host integration. It does not include an official production installer, update package, credentials, deployment configuration, or business data. Do not use the source preview to replace an existing installation.
 
 ## Build the portable preview
 

@@ -538,16 +538,15 @@ function dashboard(s){
  recordSample(m);archive=s.trend||[];lastOverview=Date.now();
  if(!archive.length)chartHours='0';
  const issues=systemIssues(s);
- const enabled=sites.filter(k=>siteStatus(s.sites[k])==='本机启用').length;
  const hostname='<div class="opsHostHeading"><span class="opsHostIcon">'+ico('system')+'</span><div><h2>'+h(location.hostname)+'</h2><small>'+h(s.system||'Linux')+' · '+h(m.cores)+' 核 · '+oa77DiskGB(m.mem)+' 内存</small></div></div>';
  const summary=block('<div class="opsHostStrip">'+hostname+'<div class="opsHostActions">'+button('主机详情','nav','system')+'</div></div>','opsHostSummary');
- const alert=issues.length?block(panelTitle('需要留意',button('查看全部','nav','incidents'))+issues.slice(0,2).map(issueButton).join(''),'opsActiveIssues'):'';
- const website=sites.sort((a,b)=>s.sites[b].changed-s.sites[a].changed).slice(0,4).map(k=>{
+ const alert=issues.length?block(panelTitle('需处理 <small class="ops102Count">'+issues.length+' 项</small>',button('查看全部','nav','incidents'))+issues.slice(0,2).map(issueButton).join(''),'opsActiveIssues'):'';
+ const website=sites.sort((a,b)=>s.sites[b].changed-s.sites[a].changed).slice(0,3).map(k=>{
    const site=s.sites[k];
    return '<div class="recentSite"><button data-act="siteops" data-value="'+h(k)+'"><b>'+h(site.domains[0])+'</b><small>'+formatKind(site)+' · '+siteStatus(site)+'</small></button>'+(site.upstream?'':ops87Named('文件','openfiles',k,site.domains[0]||k))+ops87Named('管理','siteops',k,site.domains[0]||k)+'</div>'
  }).join('')||'<p>尚未添加网站。新建后可以绑定域名和上传文件。</p>';
- return '<div class="opsOverview">'+summary+hostChart(m)+alert+
-  block(panelTitle('网站 · '+enabled+' / '+sites.length+' 已启用',button('全部网站','nav','sites'))+website,'opsSiteSummary')+ops101OverviewStatus(s)+'</div>';
+ return '<div class="opsOverview">'+summary+hostChart(m)+'<div class="ops102Pair">'+
+  block(panelTitle('网站 <small class="ops102Count">共 '+sites.length+' 个</small>','<div class="ops102SiteActions">'+button('添加网站','site')+button('全部网站','nav','sites')+'</div>')+website,'opsSiteSummary')+alert+'</div>'+ops101OverviewStatus(s)+'</div>';
 }
 const eventName=action=>({cert:'检查证书',backup:'创建备份',download:'下载备份',exportdb:'导出数据库',job:'运行任务'})[action]||action;
 function events(rows){
@@ -2530,7 +2529,7 @@ function b64(data){
  for(let i=0;i<data.length;i+=24576)result+=btoa(String.fromCharCode(...data.subarray(i,i+24576)));
  return result
 }
-const uploadMax=10*1024**2,zipUploadMax=64*1024**2;
+const uploadMax=10*1024**2,zipUploadMax=64*1024**2,firstZipUploadMax=128_000_000,siteFileUploadMax=256_000_000;
 // Only successful JSON from the server completes a transfer. Bytes sent are not a publish receipt.
 function transmit(url,opts){
  return new Promise((resolve,reject)=>{
@@ -2579,7 +2578,7 @@ function assetField(label,zip){
  return '<div class="assetField">'+h(label)+'<input type="file" name="file" hidden '+(zip?'accept=".zip"':'')+'>'+
   '<div class="assetBody"><button type="button" class="assetPick"></button><button type="button" class="iconbtn assetClear" aria-label="移除已选文件" hidden>'+glyph('close')+'</button></div></div>'
 }
-function wireAsset(zip){
+function wireAsset(zip,zipMax=zipUploadMax){
  const field=$('.assetField'),input=field.querySelector('input'),pick=field.querySelector('.assetPick'),clear=field.querySelector('.assetClear');
  function message(text){
   const note=$('#problem');
@@ -2590,7 +2589,7 @@ function wireAsset(zip){
  }
  const update=()=>{
   let file=input.files[0];
-  const max=zip?zipUploadMax:uploadMax;
+  const max=zip?zipMax:uploadMax;
   const error=file&&(!file.size||file.size>max?'文件大小须为 1 B 至 '+size(max):zip&&!/\.zip$/i.test(file.name)?'请选择 ZIP 压缩包':'');
   if(error){input.value='';file=null}
   if($('#deployAck'))$('#deployAck input').checked=false;
@@ -2767,7 +2766,7 @@ function sourceFields(site){
   input('应用健康检查路径','health',site?.health||'/','maxlength="120" required')
 }
 function wireSource(site,mode,plan={}){
- const f=form.elements,submit=$('#submit'),redraw=wireAsset(true);
+ const f=form.elements,submit=$('#submit'),redraw=wireAsset(true,site?zipUploadMax:firstZipUploadMax);
  const show=(el,on)=>{el.disabled=!on;el.parentElement.hidden=!on};
  const saved=new Map(),health=new Map();
  let prior='';
@@ -2848,8 +2847,8 @@ function wireSource(site,mode,plan={}){
  if(f.enabled)f.enabled.onchange=()=>update(false);
  update(true);addon()
 }
-async function stagedZip(f){
- if(!f?.name||!f.size||f.size>zipUploadMax||!/\.zip$/i.test(f.name))throw Error('请选择不超过 '+size(zipUploadMax)+' 的 ZIP 发布包');
+async function stagedZip(f,limit=zipUploadMax){
+ if(!f?.name||!f.size||f.size>limit||!/\.zip$/i.test(f.name))throw Error('请选择不超过 '+size(limit)+' 的 ZIP 发布包');
  const oldVersion=state.v,panel=$('#panel'),owner=modalAction;
  const valid=()=>auth&&dlg.open&&$('#panel')===panel&&modalAction===owner&&state.v===oldVersion;
  if(panel.dataset.retry){
@@ -2892,7 +2891,7 @@ async function siteForm(k,quick=false){
    if(!s&&Object.hasOwn(state.sites,v.name))throw Error('站点标识已在使用，请更换');
    const q={name:quick?k:v.name,edit:!!s,release:s?.release,enabled:quick?s.enabled:!!v.enabled,domains,...sourceData(v,s)};
    if(v.method)q.method=v.method;
-   if(v.file?.name||v.method==='zip'||(typeChanged&&s.size&&!q.upstream&&!v.method))Object.assign(q,await stagedZip(v.file));
+   if(v.file?.name||v.method==='zip'||(typeChanged&&s.size&&!q.upstream&&!v.method))Object.assign(q,await stagedZip(v.file,s?zipUploadMax:firstZipUploadMax));
    if(changed)$('#submit').textContent='切换中…';
    try{await sendAsset('site',q)}catch(e){if(e.uncertain)$('#panel').dataset.retry='true';throw e}finally{if(changed)$('#submit').textContent='确认切换'}
    if(!s){siteQuery=siteFilter='';selected=v.name;resetFiles()}
@@ -3351,7 +3350,7 @@ function planUploads(batch,base,existing){
   let error='',clash=false,canReplace=false;
   if(parts.some(p=>!p||p.startsWith('.')||/[\\\x00-\x1f]/.test(p))||name.includes('/'))error='不支持隐藏文件或特殊路径';
   else if(parts.length>16||parts.some(p=>encoder.encode(p).length>180)||encoder.encode(full).length>=512)error='名称过长或目录超过 16 层';
-  else if(file.size>256*1024**2)error='单个文件超过 '+size(256*1024**2);
+  else if(file.size>siteFileUploadMax)error='单个文件超过 '+size(siteFileUploadMax);
   else{
    for(let i=1;i<parts.length;i++){
     const parent=parts.slice(0,i).join('/');
@@ -3371,7 +3370,7 @@ function planUploads(batch,base,existing){
   taken.add(full);
   return {full,error,clash,canReplace}
  });
- const error=total>256*1024**2?'超过 '+size(256*1024**2)+' 上限 '+size(total-256*1024**2)+'，请分批上传':known.size+additions.size>3000?'站点最多 3000 项，含目录':'';
+ const error=total>siteFileUploadMax?'超过 '+size(siteFileUploadMax)+' 上限 '+size(total-siteFileUploadMax)+'，请分批上传':known.size+additions.size>3000?'站点最多 3000 项，含目录':'';
  return {rows,total,replaced,error,ready:batch.length>0&&batch.length<=32&&!error&&!rows.some(r=>r.error)}
 }
 function freeName(name,used){
@@ -3389,8 +3388,10 @@ function uploadFiles(dropped=[]){
  modal('<section id="basket">'+title('上传文件')+
   '<div class="basketPath">'+glyph('folder')+'<bdi>'+h(target)+'</bdi></div>'+
   '<input type="file" hidden multiple id="addFiles"><input type="file" hidden multiple webkitdirectory id="addFolder">'+
-  '<button type="button" id="dropZone">'+glyph('upload')+'<span><b>选择文件</b><small>每批最多 32 项 · 单个及每批最多 '+size(256*1024**2)+'</small></span></button>'+
-  '<div class="basketActions"><button type="button" id="folderPick">'+glyph('folder')+'选择文件夹</button><small id="basketCount" aria-live="polite"></small>'+
+  '<div class="basketPickers"><button type="button" id="dropZone" aria-describedby="basketLimits">'+glyph('upload')+'<span><b>选择文件</b><small>添加单个或多个文件</small></span></button>'+
+  '<button type="button" id="folderPick" aria-describedby="basketLimits">'+glyph('folder')+'<span><b>选择文件夹</b><small>保留子目录结构</small></span></button></div>'+
+  '<small id="basketLimits">每批最多 32 项 · 单个文件和每批最多 '+size(siteFileUploadMax)+'</small>'+
+  '<div class="basketActions"><small id="basketCount" aria-live="polite"></small>'+
    tool('clear','清空')+'</div><div id="queue"></div>'+
   '<label class="inline" id="replaceBox" hidden><input type="checkbox" id="replaceOK"><span></span></label>'+
   '<button type="button" id="locateIssue" hidden></button><small class="basketFooter">'+h(publishNotice())+'。整批生成一个版本。中断后重新选择原文件可续传，分块最多暂存 24 小时。</small></section>',
@@ -3420,7 +3421,7 @@ function uploadFiles(dropped=[]){
   confirm.checked=false;
   $('#replaceBox').hidden=!plan.replaced;
   $('#replaceBox span').textContent='确认替换 '+plan.replaced+' 个已有文件，原版保留在历史中';
-  $('#basketCount').textContent=plan.total>256*1024**2?'超出 '+size(plan.total-256*1024**2):batch.length?batch.length+' 项 · '+size(plan.total):'';
+  $('#basketCount').textContent=plan.total>siteFileUploadMax?'超出 '+size(plan.total-siteFileUploadMax):batch.length?batch.length+' 项 · '+size(plan.total):'';
   $('#basketCount').classList.toggle('attention',!!plan.error);
   $('[data-batch="clear"]').hidden=!batch.length;
   zone.classList.toggle('compactPick',!!batch.length);
