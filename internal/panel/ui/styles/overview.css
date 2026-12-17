@@ -1,0 +1,80 @@
+/* The resource snapshot reads as one continuous band, not four cards. */
+.monitor .sectionTitle{margin-bottom:0}
+.meters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(20px,3vw,55px);margin:27px 0 25px}
+.meter{display:grid;gap:7px;align-content:start;min-width:0;--tone:var(--selected)}
+.meter.warm{--tone:var(--warm)}
+.meter.hot{--tone:var(--red)}
+.meter.none{--tone:var(--quiet)}
+.meter>span{font-size:14px;font-weight:550;color:var(--sub)}
+.meter strong{font-size:clamp(32px,3.1vw,44px);line-height:1.12;letter-spacing:-1.65px;font-weight:600;font-variant-numeric:tabular-nums}
+.meter strong span{font-size:.63em;letter-spacing:-.05em;margin-left:2px}
+.meter svg{fill:var(--quiet);margin:9px 0 4px}
+.meter .fill{fill:var(--tone)}
+.old{opacity:.54}
+.live{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--sub);font-variant-numeric:tabular-nums}
+.live::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--selected);box-shadow:0 0 0 4px var(--wash)}
+.live.stale::before{background:var(--warm);box-shadow:0 0 0 4px var(--sand)}
+.live.stale,.diskStamp.late{color:var(--warm)}
+.foot{border-top:1px solid var(--border);padding-top:15px;gap:8px}
+.foot small:last-child{margin-left:auto}
+.overviewPair{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(306px,1fr);gap:22px;align-items:start}
+.siteQuick{display:flex;justify-content:space-between;width:100%;padding:16px 0;gap:12px;border-radius:0}
+.siteMark{display:grid;place-items:center;width:35px;height:35px;background:var(--quiet);border-radius:11px;flex:none}
+.siteMark svg{color:var(--sub);width:20px;height:20px}
+.siteQuick .stack{flex:1;font-size:15px}
+.siteQuick:hover .stack strong{color:var(--blue)}
+.siteQuick+.siteQuick{border-top:1px solid var(--border)}
+.siteQuick .tag{flex:none}
+.siteQuick:last-child{padding-bottom:6px}
+.segments{display:inline-flex;gap:2px;padding:3px;background:var(--quiet);border-radius:22px}
+.segments button.tab{border-radius:22px;padding:5px 12px;min-height:29px;font-size:13px}
+.segments button.tab[aria-pressed=true]{background:var(--surface);box-shadow:0 1px 3px #1014261e;color:var(--fg)}
+.seriesGroup{display:flex;align-items:center;gap:32px;margin:6px 0 2px}
+.series{display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:7px;row-gap:2px;font-size:13px;color:var(--sub)}
+.series b{grid-column:1/-1;color:var(--fg);font-size:21px;letter-spacing:-.4px;font-variant-numeric:tabular-nums}
+.a0{--tone:var(--selected)}
+.a1{--tone:#8396ad}
+.series::before{content:"";background:var(--tone);width:9px;height:9px;border-radius:50%}
+.plot{width:100%;height:150px;margin:11px 0 5px}
+.plot line{stroke:var(--border);vector-effect:non-scaling-stroke}
+.plot .trace{stroke:var(--tone);stroke-width:2;fill:none;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.plot circle{fill:var(--tone)}
+.plot stop{stop-color:var(--tone)}
+.plotWait{height:168px;display:grid;place-items:center;color:var(--sub);font-size:13px}
+.chart{padding:2px 0}
+@media(max-width:1120px){
+ .overviewPair{grid-template-columns:minmax(0,1.38fr) minmax(270px,1fr);gap:16px}
+ .siteMark{display:none}
+ .meters{gap:20px}
+}
+@media(max-width:860px){
+ .overviewPair{grid-template-columns:minmax(0,1fr);gap:16px}
+ .siteMark{display:grid}
+ .segments button.tab{min-height:44px;padding-inline:12px}
+ .segments{border-radius:25px}
+ .seriesGroup{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+ .series b{font-size:19px}
+ .live{font-size:12px}
+ .sectionTitle:has(.segments){gap:5px}
+ .monitor .sectionTitle{min-height:30px}
+ .plot{height:123px}
+ .plotWait{height:141px}
+}
+@media(max-width:720px){
+ .meters{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 25px;margin:20px 0}
+ .meter{gap:4px}
+ .meter strong{font-size:30px;letter-spacing:-1px}
+ .meter svg{margin:6px 0 3px}
+ .meter small,.foot small,.axis small{font-size:12px}
+ .foot{padding-top:12px;gap:3px 8px}
+ .foot small:last-child{margin-left:0}
+}
+@media(max-width:370px){
+ .meters{gap:18px}
+ .meter small,.foot small{font-size:11.5px}
+ .meter strong{font-size:27px}
+ .siteMark{display:none}
+ .segments button.tab{padding-inline:9px;font-size:12px}
+ .series b{font-size:16px}
+ .sectionTitle:has(.segments) h2{font-size:16px}
+}

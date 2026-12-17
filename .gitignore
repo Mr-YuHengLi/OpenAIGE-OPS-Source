@@ -1,0 +1,14 @@
+
+/local/
+/open-aige-ops
+*.exe
+*.tar.gz
+*.zip
+*.sqlite*
+*.db
+*.log
+.env
+.env.*
+*.pem
+*.key
+__pycache__/

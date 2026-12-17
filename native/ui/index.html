@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f6fa">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101218">
+<title>Openaige OPS</title>
+<link rel="stylesheet" href="/ops.css"><script defer src="/ops.js"></script>
+<link rel="stylesheet" href="/xterm.css"><script defer src="/xterm.js"></script><script defer src="/xterm-fit.js"></script></head>
+<body>
+<section id="auth" hidden>
+ <form id="login">
+  <div class="brand"><img class="opsDragon" src="/dragon-ops.png" alt="" width="37" height="31">Openaige <span>OPS</span></div>
+  <h1>登录控制台</h1>
+  <p id="prompt">使用管理账号登录。</p>
+  <label>账号<input name="user" autocomplete="username" maxlength="64" required></label>
+  <label>密码<input type="password" name="password" autocomplete="current-password" maxlength="1024" required></label>
+  <label id="otp" hidden>一次性登录码<input disabled name="code" placeholder="0000 0000 0000" autocomplete="one-time-code" inputmode="numeric" required maxlength="14" pattern="[0-9 ]{12,14}"></label>
+  <button class="primary">登录</button>
+  <small id="notice" role="status"></small>
+ </form>
+ <form id="change" hidden>
+  <div class="brand"><img class="opsDragon" src="/dragon-ops.png" alt="" width="37" height="31">Openaige <span>OPS</span></div>
+  <h1>首次登录，设置新密码</h1>
+  <p>请使用至少 12 个字符，勿重复使用旧密码。保存后需重新登录。</p>
+  <label>新密码<input name="password" autocomplete="new-password" type="password" required minlength="12" maxlength="1024"></label>
+  <label>再次输入新密码<input name="confirmation" autocomplete="new-password" type="password" required minlength="12" maxlength="1024"></label>
+  <button class="primary">保存并重新登录</button>
+  <button type="button" id="leave">退出</button>
+  <small id="changeError" role="alert"></small>
+ </form>
+</section>
+<div id="shell" hidden>
+ <header><button class="hamb" aria-label="导航" aria-controls="side" aria-expanded="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button><div class="brand"><img class="opsDragon" src="/dragon-ops.png" alt="" width="37" height="31">Openaige <span>OPS</span></div><button type="button" class="jump" data-act="jump" aria-label="快速查找"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>搜索网站或功能</span><kbd>Ctrl K</kbd></button><button id="exit">退出</button></header>
+ <div id="veil" hidden></div><aside id="side"><nav aria-label="全部功能"></nav><footer>ops.example.test<small id="panelRelease"></small><button type="button" id="mobileExit">退出登录</button></footer></aside>
+ <main><section id="top"></section><section id="view"></section></main>
+ <div id="dock" role="navigation" aria-label="常用功能"></div>
+</div>
+<dialog><form id="form"><div id="panel"></div><div id="problem" role="alert"></div><div class="actions"><button type="button" id="cancel">取消</button><button class="primary" id="submit">确认</button></div></form></dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>
