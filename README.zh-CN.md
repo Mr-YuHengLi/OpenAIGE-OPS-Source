@@ -8,6 +8,16 @@
 
 仓库包含便携实现和 [Linux 原生面板](native/)。便携实现可在隔离环境体验；原生版可独立编译，但运行需要另配主机服务、所有者账号和 TLS。此版本不提供生产安装器、签名更新包、线上配置、凭据或业务数据。请勿用此源码包直接覆盖现有线上安装。
 
+## 界面预览
+
+Linux 原生界面的真实浏览器截图，仅使用演示数据。
+
+| Desktop / 电脑端 | Mobile / 手机端 |
+| --- | --- |
+| [![Desktop overview](docs/previews/desktop-home.png)](docs/previews/desktop-home.png) | [![Mobile overview](docs/previews/mobile-home.png)](docs/previews/mobile-home.png) |
+
+[查看完整宣传长图](docs/previews/OpenAIGE-OPS-v1.0.1-preview.jpg) · [Website and file manager screenshots / 网站与文件管理截图](docs/previews/)
+
 ## 从源码构建
 
 使用 Go 1.25 或更新版本：

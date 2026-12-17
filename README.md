@@ -8,6 +8,16 @@ A lightweight, self-hosted server management panel with AI agent integration.
 
 This release ships the portable implementation and the [native Linux panel](native/). The source builds without production secrets. The portable implementation can be evaluated locally; the native panel requires separate host services, owner setup and TLS. An official production installer and signed update channel are not included. Do not use this release to overwrite a running OPS installation.
 
+## Interface previews
+
+Actual Chromium captures of the native UI, with demonstration data only.
+
+| Desktop / 电脑端 | Mobile / 手机端 |
+| --- | --- |
+| [![Desktop overview](docs/previews/desktop-home.png)](docs/previews/desktop-home.png) | [![Mobile overview](docs/previews/mobile-home.png)](docs/previews/mobile-home.png) |
+
+[View the full preview sheet](docs/previews/OpenAIGE-OPS-v1.0.1-preview.jpg) · [Website and file manager screenshots / 网站与文件管理截图](docs/previews/)
+
 ## Build from source
 
 With Go 1.25 or newer:
