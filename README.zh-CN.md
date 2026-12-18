@@ -1,28 +1,26 @@
 # 烛龙面板 · OpenAIGE OPS
 
-[English](README.md) · [更新记录](CHANGELOG.md)
+[English](README.md) · [更新记录](CHANGELOG.md) · [发行页](https://github.com/Mr-YuHengLi/OpenAIGE-OPS-Source/releases)
 
-烛龙面板用于管理网站、文件、证书和服务。本仓库包含 **1.1.6 Linux 原生版源码**。公开源码使用中性的 OPS 字标，不包含部署用标志，因此构建结果并非私有部署包的字节级副本。
+一个服务器控制面板，用来发布网站、管理文件和服务，并自动续签 TLS 证书。配置 MCP 后，可接入运维智能体。
+
+**当前发行：1.1.6 Linux 原生源码版。** 源码构建已在 Ubuntu 24.04 x86-64 上验证。本版不提供签名安装包、一键安装命令或受支持的原地升级。公开源码使用中性 OPS 字标，不含私有部署素材。
+
+- **手头已有可用的面板？** 看[首次登录与发布第一个网站](docs/GETTING_STARTED.md#简体中文)。
+- **已经在用旧版？** 更换文件前先看[安装与升级](docs/GETTING_STARTED.md#安装与升级)。
+- **想参与？** 看[贡献与测试指南](CONTRIBUTING.md#简体中文)。
 
 ## 构建面板
 
 在 Ubuntu 24.04 x86-64 上使用 Go 1.27.5，从仓库根目录运行：
 
-    cd native
-    CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -o native-panel .
+```sh
+cd native
+CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -o native-panel .
+```
 
-Go 1.27.5 是本次验证构建所用的工具链。各模块里的 `go` 声明的是各模块的 Go 版本基线，并非发布验证所用的工具链版本。
+这只生成面板二进制，不会创建管理账号、配置宿主服务、安装面板或改动现有部署。`native-runtime-source/` 提供工作进程和安装器实现源码供阅读。各模块的 `go` 声明是对应模块的最低 Go 版本，不是本次发布所用的验证版本。
 
-这只会构建面板，不会配置宿主服务，也不等于安装。native-runtime-source 目录提供工作进程和安装器的实现源码，供阅读。这次不提供已签名的安装包、一键安装或保数据的旧版原地升级。已经部署的用户请先保留现有版本，等有受支持的更新路径再升级。
+## 许可
 
-## 更新网页终端后
-
-先刷新已打开的面板标签页，再重新打开终端。1.1.2 之前加载的页面不支持新的连接票据。
-
-## 检查改动
-
-新写的 Go 代码用 `gofmt` 整理；无关的格式变动单独提交，不混进功能修复。检查发布版 Go 依赖时，用发布所用的工具链，在 `native`、`native/local-modules/cloud-firewall` 和 `native/local-modules/gate` 三个模块分别运行 `govulncheck ./...`。结果反映扫描当天已公开的 Go 安全公告，不覆盖 Python 工作进程、静态资源或现网配置。
-
-Linux 上的反代配置 `/etc/oa-ops/upstreams.json` 必须是普通文件，不支持符号链接。
-
-许可见 [LICENSE](LICENSE)；依赖声明见 [第三方声明](THIRD_PARTY_NOTICES.md)。
+源码按 [PolyForm Noncommercial License 1.0.0](LICENSE) 提供，商业使用需另行取得许可。另见[第三方声明](THIRD_PARTY_NOTICES.md)。

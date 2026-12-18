@@ -1,0 +1,37 @@
+name: "问题反馈 / Bug report"
+description: "报告普通故障；安全问题请走私密渠道 / Report an ordinary problem, not a security issue"
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issue 公开可见。请勿上传密钥、令牌、私有地址、生产配置或完整日志。
+        This issue is public. Do not post keys, tokens, private addresses, live configuration, or raw logs.
+  - type: input
+    id: version
+    attributes:
+      label: "版本 / Version"
+      placeholder: "例如 / e.g. v1.1.6, 7e4926a"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: "系统、架构和浏览器 / OS, architecture, and browser"
+      placeholder: "Ubuntu 24.04 x86-64; Firefox (if applicable)"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "如何遇到 / Steps"
+      description: "使用测试域名和合成数据 / Use test hostnames and synthetic data."
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: "预期与实际 / Expected and actual behavior"
+      description: "可附脱敏截图或短错误片段 / Sanitized screenshots or a short redacted error are welcome."
+    validations:
+      required: true
