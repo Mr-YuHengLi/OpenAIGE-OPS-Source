@@ -32,7 +32,7 @@ import (
 )
 
 // Set at release build time, never regenerated on service startup.
-var panelVersion = "1.1.3"
+var panelVersion = "1.1.4"
 
 var domain = "ops.example.test"
 
@@ -584,14 +584,15 @@ func (a *console) servePanel(w http.ResponseWriter, r *http.Request, webRoot, wo
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-B", worker, "api", op)
 	cmd.Stdin = bytes.NewReader(data)
-	// API operation payload limits vary; preserve the existing broad worker contract.
-	out, e := runWorkerStdout(cmd, 0)
+	out, e := runWorkerStdout(cmd, apiWorkerStdoutLimit(op))
 	if e != nil || !json.Valid(out) {
 		reason := "invalid_output"
 		if e != nil {
 			reason = "process_error"
 			if ctx.Err() != nil {
 				reason = "context_done"
+			} else if errors.Is(e, errWorkerStdoutLimit) {
+				reason = "output_limit"
 			}
 		}
 		exitCode := -1

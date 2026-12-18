@@ -48,7 +48,7 @@ func TestRunWorkerStdoutContract(t *testing.T) {
 		cmd.Env = append(os.Environ(), "PANEL_TEST_WORKER_IO_MODE="+mode)
 		return cmd
 	}
-	for _, limit := range []int{0, len("ordinary stdout")} {
+	for _, limit := range []int{32, len("ordinary stdout")} {
 		out, err := runWorkerStdout(command("normal"), limit)
 		if err != nil || string(out) != "ordinary stdout" {
 			t.Fatalf("unexpected worker stdout: %q / %v", out, err)
@@ -58,7 +58,7 @@ func TestRunWorkerStdoutContract(t *testing.T) {
 	if out != nil || !errors.Is(err, errWorkerStdoutLimit) {
 		t.Fatal("worker protocol over limit was accepted")
 	}
-	out, err = runWorkerStdout(command("exit"), 0)
+	out, err = runWorkerStdout(command("exit"), 32)
 	var exit *exec.ExitError
 	if len(out) != 0 || !errors.As(err, &exit) || exit.ExitCode() != 4 || len(exit.Stderr) != 0 {
 		t.Fatal("failed worker did not preserve exit code without diagnostics")
@@ -70,7 +70,7 @@ func TestRunWorkerStdoutKeepsContextCancellation(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWorkerCaptureChild$")
 	cmd.Env = append(os.Environ(), "PANEL_TEST_WORKER_IO_MODE=long")
-	if _, err := runWorkerStdout(cmd, 0); err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if _, err := runWorkerStdout(cmd, 32); err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		t.Fatal("worker ignored its caller's context deadline")
 	}
 }

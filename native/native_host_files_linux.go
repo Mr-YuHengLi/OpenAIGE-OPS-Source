@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"encoding/hex"
 	"log"
 	"net/http"
@@ -244,7 +243,7 @@ func (p *nativePortal) agentFiles(w http.ResponseWriter, r *http.Request, slot s
 	pub, ep := hex.DecodeString(s.Key)
 	sig, es := hex.DecodeString(q.Signature)
 	frame := machineRequest{audience: "https://" + p.host + r.URL.Path, ID: q.ID, Op: q.Op, At: q.At, Nonce: q.Nonce, Digest: q.Digest, Signature: q.Signature}
-	if ep != nil || len(pub) != ed25519.PublicKeySize || es != nil || !ed25519.Verify(ed25519.PublicKey(pub), frame.message(), sig) {
+	if ep != nil || es != nil || !verifyPanelEd25519(pub, frame.message(), sig) {
 		fail(w, 403, "运维目录签名无效")
 		return
 	}

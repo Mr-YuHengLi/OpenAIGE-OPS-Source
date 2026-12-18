@@ -1,5 +1,16 @@
 # 更新记录 / Changelog
 
+## 1.1.4 · 安全维护 / Security maintenance
+
+- 文件接口复用统一 Ed25519 验签逻辑，原有权限、签名格式和文件读取上限不变。
+- 后台进程的标准输出按回包类型设上限。正常的在线下载与流式下载保持原有行为；超限时返回明确的操作失败，不把半截结果当成功。
+
+- The file endpoint uses the shared Ed25519 verifier without changing authentication, wire format, or file read limits.
+- Worker responses now use bounded output envelopes. Normal inline and streamed downloads retain their existing behavior; oversized responses fail without returning partial data as success.
+
+仅发布源码，不含安装包或面向既有部署的通用原地升级。
+Source only. No installer or general in-place upgrade is provided.
+
 ## 1.1.3 · 安全维护 / Security maintenance
 
 - 网页 SSH 每个登录会话最多保留两张尚未使用的连接票据，并对票据发放和拒绝日志分别限频；原有的每个登录会话最多打开一个终端的规则不变。
