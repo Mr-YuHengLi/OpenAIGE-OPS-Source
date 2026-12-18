@@ -115,6 +115,11 @@ def link(p,digest):
     tmp=APP/('.link-'+secrets.token_hex(16))
     try:tmp.symlink_to('releases/'+digest);os.replace(tmp,p);syncdir(APP)
     finally:tmp.unlink(missing_ok=True)
+def native_elf_header_ok(raw):
+    # ELF64 little-endian, System V/Linux ABI, executable or PIE, AMD64.
+    return (len(raw)>=64 and raw[:7]==b'\x7fELF\x02\x01\x01' and
+            raw[7] in (0,3) and raw[16:18] in (b'\x02\x00',b'\x03\x00') and
+            raw[18:24]==b'\x3e\x00\x01\x00\x00\x00' and raw[52:54]==b'\x40\x00')
 def unpack(path,wanted):
     require(HASH.fullmatch(wanted) is not None,'Provide the independently verified package SHA-256')
     raw=file(path,PACKAGE_MAX)
@@ -132,7 +137,7 @@ def unpack(path,wanted):
                 type(m['entries']) is dict and set(m['entries'])==FILES,'Unsupported candidate manifest')
         require(sum(x.file_size for x in allitems)<=PACKAGE_MAX,'Combined payload exceeds its bounded limit')
         out={n:z.read(n) for n in FILES}
-        require(out['native-panel'].startswith(b'\x7fELF') and sum(len(b) for b in out.values())<=PACKAGE_MAX,
+        require(native_elf_header_ok(out['native-panel']) and sum(len(b) for b in out.values())<=PACKAGE_MAX,
                 'Package is not a native Linux candidate')
         require(all(m['entries'][n]==sha(out[n]) for n in FILES),'A package member failed integrity verification')
         return wanted,m,out
@@ -162,9 +167,15 @@ def passphrase(stdin):
         require(s.endswith(b'\n'),'Missing newline-terminated password');s=s[:-1]
     else:
         require(sys.stdin.isatty(),'Use a terminal or protected stdin')
-        s=getpass.getpass('Initial native owner password, 20 bytes minimum: ').encode()
-        require(s==getpass.getpass('Repeat password: ').encode(),'Passwords differ')
+        try:
+            s=getpass.getpass('Initial native owner password, 20 bytes minimum: ').encode('utf-8')
+            confirm=getpass.getpass('Repeat password: ').encode('utf-8')
+        except UnicodeError:
+            raise Refusal('Password must be valid UTF-8') from None
+        require(s==confirm,'Passwords differ')
     require(20<=len(s)<=512 and not any(x in s for x in (b'\n',b'\r',b'\0')),'Unsafe password length or characters')
+    try:s.decode('utf-8','strict')
+    except UnicodeError:raise Refusal('Password must be valid UTF-8') from None
     return s
 def hostname(s):
     require(isinstance(s,str) and 1<=len(s)<=244 and DOMAIN.fullmatch(s) and not s.rsplit('.',1)[1].isdigit(),
@@ -891,11 +902,14 @@ def main():
             j=status_file(INITIAL)
             if j is None:
                 pristine(ns)
+                # A rejected or cancelled password must not reserve this fresh host.
+                password=passphrase(o.password_stdin)
                 j=stage_record(Init,pkg,pem,ca)
                 record(INITIAL,j)
             else:
                 same_initial(j,Init,pkg,pem,ca);port_preflight(ns)
-            init_layout(Init,pem,ca,passphrase(o.password_stdin),pkg,j)
+                password=passphrase(o.password_stdin)
+            init_layout(Init,pem,ca,password,pkg,j)
             conf=load_conf()
         else:
             conf=load_conf()
