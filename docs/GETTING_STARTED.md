@@ -9,7 +9,7 @@
 | 场景 | 当前可用方式 |
 | --- | --- |
 | 查看和构建源码 | Ubuntu 24.04 x86-64、Go 1.27.5，见[构建说明](../README.zh-CN.md#构建面板)。 |
-| 在空服务器安装 | 目前没有公开验证的安装命令或签名安装包。源码构建不能代替安装。 |
+| 在空服务器安装 | 可在干净的 Ubuntu 24.04 x86-64 上使用[本机试装预览](https://github.com/Mr-YuHengLi/OpenAIGE-OPS-Source/releases/tag/v1.1.6-local.1)。预览不开放公网、不提供通用升级；正式版仍仅发布源码。 |
 | 已有面板升级 | 目前没有受支持的原地升级命令。不要用源码构建覆盖正在服务的面板、配置或数据。 |
 
 现有安装器源码仅供阅读；它不负责接通公网入口、设置外部 DNS 或完成公共 ACME 证书签发。
@@ -34,7 +34,7 @@
 | Goal | What is available now |
 | --- | --- |
 | Inspect or build the source | Ubuntu 24.04 x86-64 and Go 1.27.5; see [build instructions](../README.md#build-the-panel). |
-| Install on a clean server | No verified public installation command or signed installer is available. A source build is not an installation. |
+| Install on a clean server | The [local install preview](https://github.com/Mr-YuHengLi/OpenAIGE-OPS-Source/releases/tag/v1.1.6-local.1) is available for a clean Ubuntu 24.04 x86-64 host. It is loopback-only with no general upgrade path; the stable release remains source-only. |
 | Upgrade an existing panel | No supported in-place upgrade command is available. Do not overwrite a running panel, configuration, or data with a source build. |
 
 The installer implementation is available for review. It does not configure public ingress or external DNS, or perform public ACME issuance.

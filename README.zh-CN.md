@@ -6,6 +6,7 @@
 
 **当前发行：1.1.6 Linux 原生源码版。** 源码构建已在 Ubuntu 24.04 x86-64 上验证。本版不提供签名安装包、一键安装命令或受支持的原地升级。公开源码使用中性 OPS 字标，不含私有部署素材。
 
+- **想在干净的 Ubuntu 上试装？** 见[本机新装预览](https://github.com/Mr-YuHengLi/OpenAIGE-OPS-Source/releases/tag/v1.1.6-local.1)。它独立于正式源码版，不会开放公网入口。
 - **手头已有可用的面板？** 看[首次登录与发布第一个网站](docs/GETTING_STARTED.md#简体中文)。
 - **已经在用旧版？** 更换文件前先看[安装与升级](docs/GETTING_STARTED.md#安装与升级)。
 - **想参与？** 看[贡献与测试指南](CONTRIBUTING.md#简体中文)。

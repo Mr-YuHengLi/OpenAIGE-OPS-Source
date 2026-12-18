@@ -6,6 +6,7 @@ A server control panel for publishing sites, managing files and services, and au
 
 **Current release: 1.1.6, native Linux source.** Ubuntu 24.04 x86-64 is the verified build environment. This release does not ship a signed installer, a one-command setup, or a supported in-place upgrade. The public tree uses an OPS wordmark instead of private deployment artwork.
 
+- **Trying it on a clean Ubuntu host?** See the [local fresh-install preview](https://github.com/Mr-YuHengLi/OpenAIGE-OPS-Source/releases/tag/v1.1.6-local.1). It is separate from the stable source release and does not expose the panel publicly.
 - **Trying it on an already configured server?** See [first login and first site](docs/GETTING_STARTED.md#english).
 - **Existing deployment?** See [installation and upgrades](docs/GETTING_STARTED.md#installation-and-upgrades) before copying any files.
 - **Want to contribute?** See [contribution and testing](CONTRIBUTING.md#english).
