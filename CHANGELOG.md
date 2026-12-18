@@ -1,6 +1,6 @@
 # 更新记录 / Changelog
 
-## 未发布 / Unreleased
+## 1.1.3 · 安全维护 / Security maintenance
 
 - 网页 SSH 每个登录会话最多保留两张尚未使用的连接票据，并对票据发放和拒绝日志分别限频；原有的每个登录会话最多打开一个终端的规则不变。
 - 强化改密和 Ed25519 输入校验，收紧后台进程输出与日志处理。
@@ -9,6 +9,9 @@
 - Browser SSH keeps at most two unused connection tickets per panel session and limits ticket issuance and rejection logging. The existing limit of one open terminal per panel session is unchanged.
 - Hardened password-change and Ed25519 input validation, worker output handling, and logging.
 - Linux upstream configuration must be a regular file. Backup archiving validates and copies from the same open source file.
+
+本次仅发布源码，不提供安装包或面向既有部署的通用原地升级。
+Source only. No installer or general in-place upgrade is provided.
 
 ## 1.1.2 · 安全维护 / Security maintenance
 
