@@ -364,7 +364,7 @@ func runScoped(ctx context.Context, op string, p opsPolicy, slot, ref string) (r
 	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-B", filepath.Join(filepath.Dir(exe), "ops.py"), "scoped")
 	cmd.Stdin = bytes.NewReader(b)
 	cmd.WaitDelay = time.Second
-	raw, err := cmd.Output()
+	raw, err := runWorkerStdout(cmd, 5400)
 	if err != nil || len(raw) > 5400 || json.Unmarshal(raw, &result) != nil || !revision.MatchString(result.Release) {
 		return result, errors.New("未能核对目标与执行结果")
 	}

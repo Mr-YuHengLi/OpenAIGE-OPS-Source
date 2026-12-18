@@ -104,7 +104,7 @@ func (a *console) changePassword(id string, s session, body []byte) string {
 		return "改密请求过大"
 	}
 	var in *struct {
-		Current      string
+		Current      *string
 		Password     *string
 		Confirmation *string
 	}
@@ -113,6 +113,9 @@ func (a *console) changePassword(id string, s session, body []byte) string {
 	if !utf8.Valid(body) || dec.Decode(&in) != nil || in == nil ||
 		in.Password == nil || in.Confirmation == nil || dec.Decode(new(any)) != io.EOF {
 		return "改密请求格式无效"
+	}
+	if !s.first && in.Current == nil {
+		return "请提供原密码"
 	}
 	password := *in.Password
 	if password != *in.Confirmation {
@@ -127,7 +130,7 @@ func (a *console) changePassword(id string, s session, body []byte) string {
 		return "账号状态已变化，请重新登录"
 	}
 	a.mu.Unlock()
-	verified := s.first || u.matches(in.Current)
+	verified := s.first || u.matches(*in.Current)
 	reused := verified && u.matches(password)
 	a.mu.Lock()
 	live, ok := a.sessions[id]

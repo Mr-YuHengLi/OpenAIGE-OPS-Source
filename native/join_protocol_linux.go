@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"regexp"
@@ -41,7 +40,7 @@ func (m accessFrame) valid(origin, slot string, now int64) bool {
 	}
 	key, _ := hex.DecodeString(m.Key)
 	sig, _ := hex.DecodeString(m.Signature)
-	return ed25519.Verify(key, m.bytes(origin, slot), sig)
+	return verifyPanelEd25519(key, m.bytes(origin, slot), sig)
 }
 
 type accessReply struct {

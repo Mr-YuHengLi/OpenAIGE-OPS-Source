@@ -584,12 +584,8 @@ func (a *console) servePanel(w http.ResponseWriter, r *http.Request, webRoot, wo
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-B", worker, "api", op)
 	cmd.Stdin = bytes.NewReader(data)
-	// Run with unset Stderr so the child writes there to the null device.
-	// Cmd.Output would capture stderr for failed children when it is unset.
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	e = cmd.Run()
-	out := stdout.Bytes()
+	// API operation payload limits vary; preserve the existing broad worker contract.
+	out, e := runWorkerStdout(cmd, 0)
 	if e != nil || !json.Valid(out) {
 		reason := "invalid_output"
 		if e != nil {

@@ -242,7 +242,7 @@ func (l *machineLink) claimInvite(w http.ResponseWriter, q machineRequest, s lin
 	}
 	key, _ := hex.DecodeString(q.Digest)
 	sig, err := hex.DecodeString(q.Signature)
-	if _, e := hex.DecodeString(q.Nonce); e != nil || err != nil || !ed25519.Verify(key, q.message(), sig) {
+	if _, e := hex.DecodeString(q.Nonce); e != nil || err != nil || !verifyPanelEd25519(key, q.message(), sig) {
 		fail(w, 403, "配对签名无效")
 		return
 	}
@@ -405,7 +405,7 @@ func (q machineRequest) valid(s linkState) bool {
 	}
 	pub, err := hex.DecodeString(s.Key)
 	sig, e := hex.DecodeString(q.Signature)
-	return e == nil && err == nil && len(pub) == ed25519.PublicKeySize && ed25519.Verify(pub, q.message(), sig)
+	return e == nil && err == nil && verifyPanelEd25519(pub, q.message(), sig)
 }
 func sampleHost(parent context.Context) (json.RawMessage, error) {
 	exe, err := os.Executable()
@@ -414,7 +414,8 @@ func sampleHost(parent context.Context) (json.RawMessage, error) {
 	}
 	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
-	b, err := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-B", filepath.Join(filepath.Dir(exe), "ops.py"), "sample").Output()
+	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-B", filepath.Join(filepath.Dir(exe), "ops.py"), "sample")
+	b, err := runWorkerStdout(cmd, 4096)
 	if err != nil || !json.Valid(b) || len(b) > 4096 {
 		return nil, errors.New("sample failed")
 	}

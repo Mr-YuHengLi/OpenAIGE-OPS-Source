@@ -188,7 +188,7 @@ func (p *nativePortal) agentHost(w http.ResponseWriter,r *http.Request,slot stri
  if e!=nil||!ok||s.ID!=q.ID||q.At<now-30||q.At>now+30||!p.enabled(){fail(w,403,"invalid host identity");return}
  pub,pe:=hex.DecodeString(s.Key);sig,se:=hex.DecodeString(q.Signature)
  frame:=machineRequest{audience:"https://"+p.host+r.URL.Path,ID:q.ID,Op:q.Op,At:q.At,Nonce:q.Nonce,Digest:q.Digest,Signature:q.Signature}
- if pe!=nil||se!=nil||!ed25519.Verify(ed25519.PublicKey(pub),frame.message(),sig){fail(w,403,"invalid host signature");return}
+ if pe!=nil||se!=nil||!verifyPanelEd25519(pub,frame.message(),sig){fail(w,403,"invalid host signature");return}
  active:=s.Pending[:0]
  for _,entry:=range s.Pending{
   if entry.Until>=now {

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,9 +30,12 @@ type terminalConfig struct {
 }
 
 const (
-	browserSSHProtocol       = "oa-terminal-v2"
-	browserSSHTicketTTL      = 20 * time.Second
-	browserSSHTicketCapacity = 64
+	browserSSHProtocol                = "oa-terminal-v2"
+	browserSSHTicketTTL               = 20 * time.Second
+	browserSSHTicketCapacity          = 64
+	browserSSHTicketPendingPerSession = 2
+	browserSSHTicketIssuesPerWindow   = 6
+	browserSSHTicketAuditInterval     = time.Minute
 )
 
 type browserSSHTicket struct {
@@ -40,13 +44,54 @@ type browserSSHTicket struct {
 	until  time.Time
 }
 
+type browserSSHTicketLimit int
+
+const (
+	ticketAllowed browserSSHTicketLimit = iota
+	ticketGlobalLimit
+	ticketPendingLimit
+	ticketRateLimit
+	ticketPostSessionRejected
+	ticketClaimRejected
+	ticketOwnerBusy
+	ticketSlotsBusy
+	ticketLimitCount
+)
+
+func (limit browserSSHTicketLimit) auditReason() string {
+	switch limit {
+	case ticketGlobalLimit:
+		return "ticket_global_limit"
+	case ticketPendingLimit:
+		return "ticket_pending_limit"
+	case ticketRateLimit:
+		return "ticket_issue_rate_limit"
+	case ticketPostSessionRejected:
+		return "ticket_post_session_rejected"
+	case ticketClaimRejected:
+		return "ticket_claim_rejected"
+	case ticketOwnerBusy:
+		return "terminal_owner_busy"
+	case ticketSlotsBusy:
+		return "terminal_slots_busy"
+	default:
+		return "ticket_limit"
+	}
+}
+
+type browserSSHTicketBatch struct {
+	pending []browserSSHTicket
+	issued  []time.Time
+}
+
 type browserSSH struct {
-	config  *ssh.ClientConfig
-	address string
-	slots   chan struct{}
-	mu      sync.Mutex
-	owners  map[string]bool
-	tickets map[string]browserSSHTicket
+	config             *ssh.ClientConfig
+	address            string
+	slots              chan struct{}
+	mu                 sync.Mutex
+	owners             map[string]bool
+	tickets            map[string]*browserSSHTicketBatch
+	lastTicketLimitLog [ticketLimitCount]time.Time
 }
 
 func loadBrowserSSH() (*browserSSH, error) {
@@ -135,23 +180,66 @@ func (a *console) terminalOwnerActivity(id, csrf string, touch bool) bool {
 	}
 	return true
 }
-func (b *browserSSH) issueTicket(owner, csrf string, now time.Time) (string, bool) {
+
+func (b *browserSSH) ticketRejectionShouldLogLocked(reason browserSSHTicketLimit, now time.Time) bool {
+	if reason <= ticketAllowed || reason >= ticketLimitCount {
+		return false
+	}
+	if last := b.lastTicketLimitLog[reason]; !last.IsZero() && now.Sub(last) < browserSSHTicketAuditInterval {
+		return false
+	}
+	b.lastTicketLimitLog[reason] = now
+	return true
+}
+
+func (b *browserSSH) auditTicketRejection(reason browserSSHTicketLimit, now time.Time) {
+	b.mu.Lock()
+	logRejection := b.ticketRejectionShouldLogLocked(reason, now)
+	b.mu.Unlock()
+	if logRejection {
+		log.Printf("browser_ssh event=rejected reason=%s", reason.auditReason())
+	}
+}
+
+// The map, candidate tickets, and accepted-issue history all have independent
+// bounds. Consuming a ticket does not erase its issuance from the rate window.
+func (b *browserSSH) issueTicket(owner, csrf string, now time.Time) (ticket string, limit browserSSHTicketLimit, logLimit bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.tickets == nil {
-		b.tickets = make(map[string]browserSSHTicket)
-	}
-	for id, entry := range b.tickets {
-		if !now.Before(entry.until) {
+	pending := 0
+	cutoff := now.Add(-browserSSHTicketTTL)
+	for id, batch := range b.tickets {
+		batch.pending = slices.DeleteFunc(batch.pending, func(entry browserSSHTicket) bool { return !now.Before(entry.until) })
+		batch.issued = slices.DeleteFunc(batch.issued, func(issued time.Time) bool { return !issued.After(cutoff) })
+		if len(batch.pending) == 0 && len(batch.issued) == 0 {
 			delete(b.tickets, id)
 		}
+		pending += len(batch.pending)
 	}
-	if _, exists := b.tickets[owner]; !exists && len(b.tickets) >= browserSSHTicketCapacity {
-		return "", false
+	batch := b.tickets[owner]
+	limit = ticketAllowed
+	switch {
+	case pending >= browserSSHTicketCapacity, batch == nil && len(b.tickets) >= browserSSHTicketCapacity:
+		limit = ticketGlobalLimit
+	case batch != nil && len(batch.issued) >= browserSSHTicketIssuesPerWindow:
+		limit = ticketRateLimit
+	case batch != nil && len(batch.pending) >= browserSSHTicketPendingPerSession:
+		limit = ticketPendingLimit
 	}
-	ticket := newToken()
-	b.tickets[owner] = browserSSHTicket{digest: sha256.Sum256([]byte(ticket)), csrf: csrf, until: now.Add(browserSSHTicketTTL)}
-	return ticket, true
+	if limit != ticketAllowed {
+		return "", limit, b.ticketRejectionShouldLogLocked(limit, now)
+	}
+	if batch == nil {
+		if b.tickets == nil {
+			b.tickets = make(map[string]*browserSSHTicketBatch)
+		}
+		batch = &browserSSHTicketBatch{}
+		b.tickets[owner] = batch
+	}
+	ticket = newToken()
+	batch.pending = append(batch.pending, browserSSHTicket{digest: sha256.Sum256([]byte(ticket)), csrf: csrf, until: now.Add(browserSSHTicketTTL)})
+	batch.issued = append(batch.issued, now)
+	return ticket, ticketAllowed, false
 }
 
 func (b *browserSSH) consumeTicket(owner, ticket string, now time.Time) (string, bool) {
@@ -161,19 +249,17 @@ func (b *browserSSH) consumeTicket(owner, ticket string, now time.Time) (string,
 	digest := sha256.Sum256([]byte(ticket))
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	entry, ok := b.tickets[owner]
-	if !ok {
+	batch := b.tickets[owner]
+	if batch == nil {
 		return "", false
 	}
-	if !now.Before(entry.until) {
-		delete(b.tickets, owner)
-		return "", false
+	for i, entry := range batch.pending {
+		if now.Before(entry.until) && subtle.ConstantTimeCompare(entry.digest[:], digest[:]) == 1 {
+			batch.pending = slices.Delete(batch.pending, i, i+1)
+			return entry.csrf, true
+		}
 	}
-	if subtle.ConstantTimeCompare(entry.digest[:], digest[:]) != 1 {
-		return "", false
-	}
-	delete(b.tickets, owner)
-	return entry.csrf, true
+	return "", false
 }
 
 func (a *console) serveBrowserSSH(w http.ResponseWriter, r *http.Request) {
@@ -188,48 +274,63 @@ func (a *console) serveBrowserSSH(w http.ResponseWriter, r *http.Request) {
 	}
 	c, e := r.Cookie(cookie)
 	if e != nil {
+		reason := ticketClaimRejected
+		if r.Method == http.MethodPost {
+			reason = ticketPostSessionRejected
+		}
+		b.auditTicketRejection(reason, time.Now())
 		fail(w, 403, "SSH terminal session required")
 		return
 	}
 	if r.Method == http.MethodPost {
+		w.Header().Set("Cache-Control", "no-store")
 		csrf := r.Header.Get("X-Ops-CSRF")
 		if r.ContentLength != 0 || len(r.Header.Values("X-Ops-CSRF")) != 1 || len(csrf) != 64 || !a.validTerminalOwner(c.Value, csrf) {
+			b.auditTicketRejection(ticketPostSessionRejected, time.Now())
 			fail(w, 403, "SSH terminal session rejected")
 			return
 		}
-		ticket, ok := b.issueTicket(c.Value, csrf, time.Now())
-		if !ok {
+		ticket, limit, logLimit := b.issueTicket(c.Value, csrf, time.Now())
+		if limit != ticketAllowed {
+			if logLimit {
+				log.Printf("browser_ssh event=rejected reason=%s", limit.auditReason())
+			}
+			w.Header().Set("Retry-After", strconv.Itoa(int(browserSSHTicketTTL/time.Second)))
 			fail(w, 429, "SSH terminal ticket capacity reached")
 			return
 		}
-		w.Header().Set("Cache-Control", "no-store")
 		reply(w, 200, struct {
 			Ticket string `json:"ticket"`
 		}{ticket})
 		return
 	}
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		b.auditTicketRejection(ticketClaimRejected, time.Now())
 		fail(w, 403, "SSH terminal upgrade required")
 		return
 	}
 	parts := strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",")
 	if len(r.Header.Values("Sec-WebSocket-Protocol")) != 1 || len(parts) != 2 || strings.TrimSpace(parts[0]) != browserSSHProtocol {
+		b.auditTicketRejection(ticketClaimRejected, time.Now())
 		fail(w, 403, "SSH terminal protocol rejected")
 		return
 	}
 	ticket, ok := strings.CutPrefix(strings.TrimSpace(parts[1]), "ticket.")
 	if !ok {
+		b.auditTicketRejection(ticketClaimRejected, time.Now())
 		fail(w, 403, "SSH terminal ticket required")
 		return
 	}
 	csrf, ok := b.consumeTicket(c.Value, ticket, time.Now())
 	if !ok || !a.validTerminalOwner(c.Value, csrf) {
+		b.auditTicketRejection(ticketClaimRejected, time.Now())
 		fail(w, 403, "SSH terminal session rejected")
 		return
 	}
 	b.mu.Lock()
 	if b.owners[c.Value] {
 		b.mu.Unlock()
+		b.auditTicketRejection(ticketOwnerBusy, time.Now())
 		fail(w, 409, "SSH terminal already active")
 		return
 	}
@@ -237,6 +338,7 @@ func (a *console) serveBrowserSSH(w http.ResponseWriter, r *http.Request) {
 	case b.slots <- struct{}{}:
 	default:
 		b.mu.Unlock()
+		b.auditTicketRejection(ticketSlotsBusy, time.Now())
 		fail(w, 429, "SSH terminal capacity reached")
 		return
 	}

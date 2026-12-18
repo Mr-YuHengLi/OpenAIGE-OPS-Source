@@ -226,7 +226,7 @@ func (p *nativePortal)authenticateSSH(w http.ResponseWriter,r *http.Request,slot
  }
  sign,err:=hex.DecodeString(q.Signature)
  frame:=machineRequest{audience:"https://"+p.host+r.URL.Path,ID:q.ID,Op:q.Op,At:q.At,Nonce:q.Nonce,Digest:q.Digest,Signature:q.Signature}
- if err!=nil||!ed25519.Verify(ed25519.PublicKey(subject.PairKey[:]),frame.message(),sign){
+ if err!=nil||!verifyPanelEd25519(subject.PairKey[:],frame.message(),sign){
   link.mu.Unlock();fail(w,403,"SSH 配对签名无效");return sshlease.Subject{},false
  }
  keep:=state.SSHOnly.Pending[:0]

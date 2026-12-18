@@ -37,7 +37,7 @@ def publish(path,source,sha=None):
         try:
             if sha is None:f.write(source)
             else:
-                with open_regular(source) as srcfile:shutil.copyfileobj(srcfile,f)
+                shutil.copyfileobj(source,f)
             f.flush()
             os.fsync(f.fileno())
             if sha and digest(tmp)!=sha:raise RuntimeError('source changed during copy')
@@ -116,19 +116,22 @@ def update():
     cold_paths()  # An orphaned checksum is evidence, not permission to recreate it.
     latest=max((p for p in src.iterdir() if re.fullmatch('[a-f0-9]{24}',p.name)),
                key=lambda p:p.lstat().st_mtime_ns,default=None)
-    if latest is None or latest.is_symlink() or not latest.is_file():raise RuntimeError('no safe snapshot to archive')
+    if latest is None:raise RuntimeError('no safe snapshot to archive')
     side=latest.with_suffix('.json')
-    meta=json.loads(read_small(side,4095,'invalid snapshot metadata'))
-    size=latest.stat().st_size
-    if not 0<=time.time()-latest.stat().st_mtime<=26*3600:raise RuntimeError('snapshot stale or future dated')
-    if not size or meta.get('id')!=latest.name or meta.get('size')!=size:raise RuntimeError('snapshot metadata mismatch')
-    sha=digest(latest)
-    if sha!=meta.get('sha256'):raise RuntimeError('source checksum mismatch')
-    name=base/(time.strftime('%Y%m%d')+'-'+latest.name+'.tar.gz')
-    if not name.exists():
-        if size+2*1024**3>shutil.disk_usage(base).free:raise RuntimeError('space reserve')
-        publish(name,latest,sha)
-    elif digest(name)!=sha:raise RuntimeError('archive damaged; retention paused')
+    with open_regular(latest) as source:
+        info=os.fstat(source.fileno())
+        size=info.st_size
+        if not 0<=time.time()-info.st_mtime<=26*3600:raise RuntimeError('snapshot stale or future dated')
+        meta=json.loads(read_small(side,4095,'invalid snapshot metadata'))
+        if not size or meta.get('id')!=latest.name or meta.get('size')!=size:raise RuntimeError('snapshot metadata mismatch')
+        sha=hashlib.file_digest(source,'sha256').hexdigest()
+        if sha!=meta.get('sha256'):raise RuntimeError('source checksum mismatch')
+        name=base/(time.strftime('%Y%m%d')+'-'+latest.name+'.tar.gz')
+        if not name.exists():
+            if size+2*1024**3>shutil.disk_usage(base).free:raise RuntimeError('space reserve')
+            source.seek(0)
+            publish(name,source,sha)
+        elif digest(name)!=sha:raise RuntimeError('archive damaged; retention paused')
     check=name.with_suffix('.sha256')
     if not check.exists():publish(check,checksum(name,sha))
     # Validate even older copies before retiring any; never silently repair a

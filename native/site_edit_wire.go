@@ -54,8 +54,8 @@ func fileWriteFrame(q machineRequest, grant opsPolicy, intent fileWriteIntent, n
 func verifyFileWriteFrame(q machineRequest, grant opsPolicy, intent fileWriteIntent, pub ed25519.PublicKey, now int64) bool {
 	frame, err := fileWriteFrame(q, grant, intent, now)
 	sig, e := hex.DecodeString(q.Signature)
-	return err == nil && e == nil && len(pub) == ed25519.PublicKeySize &&
-		strings.ToLower(q.Signature) == q.Signature && ed25519.Verify(pub, frame, sig)
+	return err == nil && e == nil &&
+		strings.ToLower(q.Signature) == q.Signature && verifyPanelEd25519(pub, frame, sig)
 }
 
 // decodeFileWrite is for an explicitly selected write endpoint, not a larger

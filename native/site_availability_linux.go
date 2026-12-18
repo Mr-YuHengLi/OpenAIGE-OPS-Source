@@ -31,7 +31,7 @@ func runSiteAvailability(ctx context.Context, q machineRequest, p opsPolicy, slo
  if e!=nil{return out,e}
  cmd:=exec.CommandContext(ctx,"/usr/bin/python3","-I","-B",filepath.Join(filepath.Dir(bin),"ops.py"),"scoped-site-availability")
  cmd.Stdin=bytes.NewReader(b);cmd.WaitDelay=time.Second
- raw,e:=cmd.Output()
+ raw,e:=runWorkerStdout(cmd,1024)
  if e!=nil||len(raw)>1024||json.Unmarshal(raw,&out)!=nil||
     out.Release!=p.Release||!installerDigest.MatchString(out.Identity)||out.Identity==p.Identity||!revision.MatchString(out.PauseVersion) && q.Op==sitePause ||
     out.PauseVersion!="" && q.Op==siteResume {

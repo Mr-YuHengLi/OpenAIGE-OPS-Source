@@ -234,5 +234,9 @@ func (l *machineLink) siteFileWorker(ctx context.Context, q machineRequest, p op
 	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-B", filepath.Join(filepath.Dir(bin), "ops.py"), mode)
 	cmd.Stdin = bytes.NewReader(payload)
 	cmd.WaitDelay = time.Second
-	return cmd.Output()
+	limit := 512 // Mutation receipt.
+	if mode == "scoped-site-inspect" {
+		limit = 256 * 1024
+	}
+	return runWorkerStdout(cmd, limit)
 }
