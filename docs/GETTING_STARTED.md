@@ -14,7 +14,7 @@
 
 现有安装器源码仅供阅读；它不负责接通公网入口、设置外部 DNS 或完成公共 ACME 证书签发。
 
-后续若提供安装或升级，会在对应[发行页](https://github.com/Mr-YuHengLi/OpenAIGE-OPS-Source/releases)注明适用系统、起始版本、备份和回滚方法。没有这些说明时先保留现有部署。
+后续若提供安装或升级，会在对应[发行页](https://github.com/Mr-YuHengLi/OpenAIGE-OPS-Source/releases)注明适用系统、起始版本、备份和回滚方法。没有这些说明时先保留现有部署。 同一受管安装布局的[保数据升级验收说明](MANAGED_UPDATE.md)不等于现有部署可以直接升级。
 
 ### 首次登录与发布静态站
 
@@ -39,7 +39,7 @@
 
 The installer implementation is available for review. It does not configure public ingress or external DNS, or perform public ACME issuance.
 
-A future supported path should name the OS, supported starting versions, backup instructions, and rollback steps in its [release notes](https://github.com/Mr-YuHengLi/OpenAIGE-OPS-Source/releases). Keep existing deployments unchanged until then.
+A future supported path should name the OS, supported starting versions, backup instructions, and rollback steps in its [release notes](https://github.com/Mr-YuHengLi/OpenAIGE-OPS-Source/releases). Keep existing deployments unchanged until then. See the [managed-update qualification](MANAGED_UPDATE.md) for the exact isolated test scope, not an upgrade command for existing systems.
 
 ### First login and a static site
 
