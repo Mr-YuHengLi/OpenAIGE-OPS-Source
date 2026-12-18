@@ -170,7 +170,9 @@ func (a *console) downloadFile(w http.ResponseWriter, r *http.Request, base stri
 		http.NotFound(w, r)
 		return
 	}
-	if t.Size > 48<<20 {
+	// Keep the standard server deadline for short responses; medium and
+	// large authorized downloads can take longer on slow links.
+	if t.Size > 8<<20 {
 		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(15 * time.Minute)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 			downloadDeadlineFailure.report("panel_download_deadline")
 			fail(w, http.StatusServiceUnavailable, "下载暂不可用，请稍后重试")

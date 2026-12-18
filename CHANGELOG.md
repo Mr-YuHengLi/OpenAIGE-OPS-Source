@@ -1,5 +1,22 @@
 # 更新记录 / Changelog
 
+## 1.1.6 · 兼容性维护 / Compatibility maintenance
+
+- 部署、站点保存和数据库导入使用小回执上限，不修改上传体积、文件列表或下载数据的上限。
+- 修正本地救援登录的冷却起点，网页 SSH 仅接受包含受支持字段的单条尺寸消息。
+- 将长下载时限覆盖到大于 8 MiB 的已授权文件，保持原 15 分钟上限和票据规则。
+- 补齐防火墙界面的文本、属性转义。各接口原有十六进制大小写约束保持不变。
+- 源码换行统一为 LF，单独提交。
+
+- Deployment, site saves, and database imports use a small receipt limit without changing upload sizes, file list, or download payload limits.
+- Rescue login cooldown starts after password verification. Browser SSH resize frames accept one JSON value with supported fields only.
+- The existing 15-minute write deadline now also covers authorized downloads over 8 MiB; ticket rules are unchanged.
+- Firewall UI escapes additional text and attributes. Existing hexadecimal casing rules are unchanged.
+- Source line endings are normalized to LF in a separate commit.
+
+仅发布源码，不含安装包或通用原地升级。
+Source only. No installer or general in-place upgrade is provided.
+
 ## 1.1.5 · 安全维护 / Security maintenance
 
 - 文件上传写入、建目录、删除、移动和复制使用单独的小回执上限。文件列表、下载和其他大回包保留原有额度。

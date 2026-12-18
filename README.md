@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md)
 
-OpenAIGE OPS is a server management panel for sites, files, certificates, and services. This snapshot contains the **1.1.5 native Linux source**. It uses a neutral OPS wordmark instead of deployment artwork and is not byte-identical to private deployment packages.
+OpenAIGE OPS is a server management panel for sites, files, certificates, and services. This snapshot contains the **1.1.6 native Linux source**. It uses a neutral OPS wordmark instead of deployment artwork and is not byte-identical to private deployment packages.
 
 ## Build the panel
 

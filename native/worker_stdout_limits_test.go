@@ -13,12 +13,12 @@ func TestAPIWorkerStdoutEnvelopes(t *testing.T) {
 			t.Errorf("%s would not accept the existing inline file envelope", op)
 		}
 	}
-	for _, op := range []string{"fileticket", "dbticket", "sealbackup", "blockput", "blockcheck", "put", "mkdir", "remove", "move", "copy"} {
+	for _, op := range []string{"fileticket", "dbticket", "sealbackup", "blockput", "blockcheck", "put", "mkdir", "remove", "move", "copy", "deploy", "site", "importdb"} {
 		if limit := apiWorkerStdoutLimit(op); limit != workerReceiptStdoutMax {
 			t.Errorf("%s needs only a bounded receipt, got %d", op, limit)
 		}
 	}
-	for _, op := range []string{"overview", "deploy", "query", "execute", "future-op"} {
+	for _, op := range []string{"overview", "query", "execute", "future-op"} {
 		if limit := apiWorkerStdoutLimit(op); limit != workerMetadataStdoutMax {
 			t.Errorf("%s missing default stdout ceiling, got %d", op, limit)
 		}

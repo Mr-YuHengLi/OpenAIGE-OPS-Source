@@ -108,7 +108,7 @@ func (a *console) tryLogin(w http.ResponseWriter, r *http.Request, in loginInput
 			a.failures++
 			if a.failures >= 5 {
 				a.code = ""
-				a.block = now.Add(time.Minute)
+				a.block = time.Now().Add(time.Minute)
 			}
 		} else {
 			recordPeerFailure(a.guards, ip, time.Now())

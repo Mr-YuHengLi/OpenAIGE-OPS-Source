@@ -1680,7 +1680,7 @@ function ops81MountLocal(root,id,signal) {
   tool.hidden=items.length===0;
   status.textContent=items.length===0?'此次未观察到 TCP 或 UDP 监听。':!matched.length?'没有匹配的监听端口。':matched.length+' 条'+(q?'匹配':'监听')+(items.length===128?' · 最多读取 128 条':'')+(checked?' · '+stamp(checked):'');
   listeners.innerHTML=matched.length?'<div class="ops81PortHead" aria-hidden="true"><span>端口</span><span>协议</span><span>绑定范围</span></div><ul aria-label="本机监听端口">'+
-   matched.slice(current*pageSize,(current+1)*pageSize).map(r=>'<li>'+cell('ops81Port','<b>'+r[0]+'</b>')+cell('ops81Proto','<small>'+h(ops83Protocol(r[1]))+'</small>')+cell('ops81Bind',h(scopes[r[2]]))+'</li>').join('')+'</ul>':'';
+   matched.slice(current*pageSize,(current+1)*pageSize).map(r=>'<li>'+cell('ops81Port','<b>'+h(r[0])+'</b>')+cell('ops81Proto','<small>'+h(ops83Protocol(r[1]))+'</small>')+cell('ops81Bind',h(scopes[r[2]]))+'</li>').join('')+'</ul>':'';
   pager.hidden=pages<=1;prev.disabled=current===0;next.disabled=current>=pages-1;
   summary.textContent=(current+1)+' / '+pages;
  }
@@ -1819,7 +1819,7 @@ function mountOwnedFirewall(){
     !canEdit?(r.rules.length?'以下为本机规则；当前只读。':'暂无面板管理的规则；当前未开放编辑。'):
     r.rules.length?'以下是已读取的面板规则。':'尚无面板管理的 IPv4 规则。';
    const rules=lost?r.saved_rules:r.rules;
-   out.innerHTML=rules.map(x=>x.sources.map(src=>row(h(x.port+'/'+ops83Protocol(x.protocol)),h(src)+' <span class="ops83ListenerMark" data-ops83-port="'+x.port+'" data-ops83-proto="'+x.protocol+'">监听未核实</span>',lost||!canEdit?'':(['编辑来源','撤回来源'].map((label,i)=>'<button type="button" class="quiet" data-fw-port="'+x.port+'" data-fw-proto="'+x.protocol+'" data-fw-source="'+h(src)+'" data-fw-action="'+(i?'remove':'edit')+'">'+label+'</button>').join('')))).join('')).join('');
+   out.innerHTML=rules.map(x=>x.sources.map(src=>row(h(x.port+'/'+ops83Protocol(x.protocol)),h(src)+' <span class="ops83ListenerMark" data-ops83-port="'+h(x.port)+'" data-ops83-proto="'+h(x.protocol)+'">监听未核实</span>',lost||!canEdit?'':(['编辑来源','撤回来源'].map((label,i)=>'<button type="button" class="quiet" data-fw-port="'+x.port+'" data-fw-proto="'+x.protocol+'" data-fw-source="'+h(src)+'" data-fw-action="'+(i?'remove':'edit')+'">'+label+'</button>').join('')))).join('')).join('');
    ops83MarkRules(box.closest('.ops83Firewall'));
    if(lost&&canEdit)out.insertAdjacentHTML('beforeend','<button type="button" data-fw-restore>预览恢复</button>')
   }catch(e){if(box.isConnected)msg.textContent=e.message}

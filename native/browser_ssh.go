@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -454,8 +455,8 @@ func (a *console) serveBrowserSSH(w http.ResponseWriter, r *http.Request) {
 				default:
 				}
 			} else {
-				var resize struct{ Cols, Rows int }
-				if len(data) > 100 || json.Unmarshal(data, &resize) != nil || resize.Cols < 20 || resize.Cols > 400 || resize.Rows < 5 || resize.Rows > 150 {
+				resize, ok := decodeBrowserSSHResize(data)
+				if !ok {
 					finish("invalid_resize")
 					return
 				}
@@ -506,6 +507,22 @@ func (a *console) serveBrowserSSH(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+type browserSSHResize struct{ Cols, Rows int }
+
+func decodeBrowserSSHResize(data []byte) (browserSSHResize, bool) {
+	var resize browserSSHResize
+	if len(data) > 100 {
+		return resize, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&resize) != nil || dec.Decode(new(any)) != io.EOF ||
+		resize.Cols < 20 || resize.Cols > 400 || resize.Rows < 5 || resize.Rows > 150 {
+		return browserSSHResize{}, false
+	}
+	return resize, true
 }
 
 type terminalWriter struct {

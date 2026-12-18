@@ -23,9 +23,9 @@ func apiWorkerStdoutLimit(op string) int {
 		// File/database/backup bytes travel separately; these are tickets
 		// or fixed-size digests only, not the underlying big objects.
 		return workerReceiptStdoutMax
-	case "put", "mkdir", "remove", "move", "copy":
-		// File mutations return a Boolean, a short audit warning, or a
-		// batch receipt with a release ID and counts, not file contents.
+	case "put", "mkdir", "remove", "move", "copy", "deploy", "site", "importdb":
+		// These mutations return a Boolean, a short audit warning, or a
+		// batch receipt with a release ID and counts, not the uploaded data.
 		return workerReceiptStdoutMax
 	default:
 		return workerMetadataStdoutMax
