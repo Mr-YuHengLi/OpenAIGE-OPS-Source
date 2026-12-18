@@ -17,6 +17,7 @@ import (
 
 const loginPath = "/var/lib/oa-login/account.json"
 const rounds = 600000
+const maxPasswordChangeFailures = 5
 
 type account struct {
 	User   string
@@ -110,7 +111,7 @@ func (a *console) changePassword(id string, s session, body []byte) string {
 	}
 	a.mu.Unlock()
 	verified := s.first || u.matches(in.Current)
-	reused := u.matches(in.Password)
+	reused := verified && u.matches(in.Password)
 	a.mu.Lock()
 	live, ok := a.sessions[id]
 	current, err := loadAccount(a.path)
@@ -118,8 +119,17 @@ func (a *console) changePassword(id string, s session, body []byte) string {
 		return "账号或会话已变更"
 	}
 	if !verified {
+		live.passwordFailures++
+		if live.passwordFailures >= maxPasswordChangeFailures {
+			delete(a.sessions, id)
+			return "原密码错误次数过多，请重新登录"
+		}
+		a.sessions[id] = live
 		return "原密码不正确"
 	}
+	// Showing that the supplied current password is valid ends the failure streak.
+	live.passwordFailures = 0
+	a.sessions[id] = live
 	if reused {
 		return "新密码与原密码相同"
 	}

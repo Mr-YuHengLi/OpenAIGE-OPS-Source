@@ -1,5 +1,5 @@
 """Independent certificate publisher, run only by oa-certs.service (never by the web server)."""
-import fcntl, ipaddress, json, os, re, shutil, ssl, stat, subprocess, sys, tempfile, time
+import errno, fcntl, grp, ipaddress, json, os, re, shutil, ssl, stat, subprocess, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import deployment
@@ -190,6 +190,24 @@ def diagnosis(log,method):
         return '验证连接超时或被拒绝，检查网络与 80 端口'
     return '签发机构未完成验证，稍后自动重试'
 
+def permit_http_tokens(folder,group_id):
+    dfd=os.open(folder,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        for name in os.listdir(dfd):
+            if not re.fullmatch(r'[A-Za-z0-9_-]{16,180}',name): continue
+            try:
+                fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=dfd)
+            except OSError as e:
+                if e.errno in (errno.ENOENT,errno.ELOOP): continue
+                raise
+            try:
+                st=os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1: continue
+                if st.st_gid!=group_id: os.fchown(fd,-1,group_id)
+                if stat.S_IMODE(st.st_mode)!=0o640: os.fchmod(fd,0o640)
+            finally: os.close(fd)
+    finally: os.close(dfd)
+
 def request(host,policy,renew):
     if not policy.allows(host):raise OrderError('HTTP-01 需要明确授权')
     helper=deployment.acme_bin(policy)
@@ -204,6 +222,7 @@ def request(host,policy,renew):
         cmd+=['--renew','--ecc','-d',host]
     else:
         cmd+=['--issue','--webroot',str(root),'--keylength','ec-384','-d',host]
+    gate_gid=grp.getgrnam('oa-gate').gr_gid
     # Only the HTTP-01 tokens become readable by the proof server. Private keys stay in CA.
     with tempfile.TemporaryFile(dir=CA) as diagnostic, subprocess.Popen(
             cmd,stdout=diagnostic,stderr=subprocess.STDOUT,start_new_session=True,
@@ -212,13 +231,7 @@ def request(host,policy,renew):
         try:
             while p.poll() is None:
                 if time.monotonic()>=end: raise TimeoutError()
-                if root:
-                    for f in (root/'.well-known/acme-challenge').iterdir():
-                        if re.fullmatch(r'[A-Za-z0-9_-]{16,180}',f.name) and not f.is_symlink() and f.is_file():
-                            try:
-                                shutil.chown(f,group='oa-gate')
-                                f.chmod(0o640)
-                            except FileNotFoundError: pass
+                permit_http_tokens(root/'.well-known/acme-challenge',gate_gid)
                 time.sleep(.25)
         finally:
             if p.poll() is None: os.killpg(p.pid,9)

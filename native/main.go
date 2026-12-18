@@ -166,9 +166,10 @@ func newToken() string {
 func same(a, b string) bool { return a != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 
 type session struct {
-	first       bool
-	csrf        string
-	until, last time.Time
+	first            bool
+	csrf             string
+	until, last      time.Time
+	passwordFailures int
 }
 type console struct {
 	firewallPeerPath string
@@ -179,7 +180,8 @@ type console struct {
 	agents           *agentRegistry
 	link             *machineLink
 	guards           map[string]tries
-	credentials      sync.Mutex
+	loginWork        sync.Mutex
+	passwordWork     sync.Mutex
 	hashWindow       time.Time
 	hashCount        int
 	activateFrom     string
@@ -238,6 +240,46 @@ func reply(w http.ResponseWriter, status int, x any) {
 func fail(w http.ResponseWriter, status int, msg string) {
 	reply(w, status, map[string]string{"error": msg})
 }
+
+// sessionForRequest reports an active session with the console mutex held.
+func (a *console) sessionForRequest(w http.ResponseWriter, r *http.Request, now time.Time) (*http.Cookie, session, bool) {
+	c, e := r.Cookie(cookie)
+	if e != nil {
+		fail(w, 401, "请登录")
+		return nil, session{}, false
+	}
+	s, ok := a.sessions[c.Value]
+	if !ok || now.After(s.until) || now.Sub(s.last) > 30*time.Minute {
+		fail(w, 401, "会话已结束")
+		return nil, session{}, false
+	}
+	return c, s, true
+}
+
+func checkRequestCSRF(w http.ResponseWriter, r *http.Request, s session) bool {
+	if !same(s.csrf, r.Header.Get("X-Ops-CSRF")) {
+		fail(w, 403, "请刷新页面")
+		return false
+	}
+	return true
+}
+
+// Check the session before taking a scarce upload slot or buffering a large
+// body. Do not refresh the session here: auth rechecks it after reading.
+func (a *console) authorizeUpload(w http.ResponseWriter, r *http.Request) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, s, ok := a.sessionForRequest(w, r, time.Now())
+	if !ok || !checkRequestCSRF(w, r, s) {
+		return false
+	}
+	if s.first {
+		fail(w, 403, "首次登录必须先修改密码")
+		return false
+	}
+	return true
+}
+
 func (a *console) auth(w http.ResponseWriter, r *http.Request, op string, body []byte) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -247,14 +289,12 @@ func (a *console) auth(w http.ResponseWriter, r *http.Request, op string, body [
 			delete(a.sessions, k)
 		}
 	}
-	if op == "login" || op == "password" {
-		if !a.credentials.TryLock() {
+	if op == "login" {
+		if !a.loginWork.TryLock() {
 			fail(w, 429, "登录校验繁忙，稍后重试")
 			return false
 		}
-		defer a.credentials.Unlock()
-	}
-	if op == "login" {
+		defer a.loginWork.Unlock()
 		var in loginInput
 		u, e := loadAccount(a.path)
 		if e != nil {
@@ -283,28 +323,21 @@ func (a *console) auth(w http.ResponseWriter, r *http.Request, op string, body [
 		if u.First {
 			life = 10 * time.Minute
 		}
-		a.sessions[k] = session{u.First, newToken(), now.Add(life), now}
+		a.sessions[k] = session{first: u.First, csrf: newToken(), until: now.Add(life), last: now}
 		http.SetCookie(w, &http.Cookie{Name: cookie, Value: k, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
 		log.Print("session opened")
 		reply(w, 200, true)
 		return false
 	}
-	c, e := r.Cookie(cookie)
-	if e != nil {
-		fail(w, 401, "请登录")
-		return false
-	}
-	s, ok := a.sessions[c.Value]
+	c, s, ok := a.sessionForRequest(w, r, now)
 	if !ok {
-		fail(w, 401, "会话已结束")
 		return false
 	}
 	if op == "session" {
 		reply(w, 200, map[string]any{"version": panelVersion, "browserSSH": a.browserTerminal != nil && direct(r) && !s.first, "first": s.first, "csrf": s.csrf, "count": len(a.sessions), "until": s.until.Unix(), "failures": a.failures})
 		return false
 	}
-	if !same(s.csrf, r.Header.Get("X-Ops-CSRF")) {
-		fail(w, 403, "请刷新页面")
+	if !checkRequestCSRF(w, r, s) {
 		return false
 	}
 	s.last = now
@@ -317,7 +350,17 @@ func (a *console) auth(w http.ResponseWriter, r *http.Request, op string, body [
 		return false
 	}
 	if op == "password" {
+		if !a.passwordWork.TryLock() {
+			fail(w, 429, "密码校验繁忙，稍后重试")
+			return false
+		}
+		defer a.passwordWork.Unlock()
 		if msg := a.changePassword(c.Value, s, body); msg != "" {
+			if _, active := a.sessions[c.Value]; !active {
+				http.SetCookie(w, &http.Cookie{Name: cookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+				fail(w, 401, msg)
+				return false
+			}
 			fail(w, 400, msg)
 			return false
 		}
@@ -419,10 +462,11 @@ func (a *console) servePanel(w http.ResponseWriter, r *http.Request, webRoot, wo
 	}
 	size := int64(65536)
 	part := op == "blockput" || op == "blockcheck"
+	large := op == "deploy" || op == "site" || op == "put" || op == "importdb"
+	if (part || large) && !a.authorizeUpload(w, r) {
+		return
+	}
 	if part {
-		if !a.auth(w, r, op, nil) {
-			return
-		}
 		select {
 		case uploadLanes <- struct{}{}:
 			defer func() { <-uploadLanes }()
@@ -437,10 +481,8 @@ func (a *console) servePanel(w http.ResponseWriter, r *http.Request, webRoot, wo
 	if op == "termrun" {
 		size = 1024
 	}
-	if op == "deploy" || op == "site" || op == "put" || op == "importdb" {
+	if large {
 		size = maxBody
-	}
-	if size == maxBody {
 		if !a.claim(w) {
 			return
 		}
@@ -501,7 +543,7 @@ func (a *console) servePanel(w http.ResponseWriter, r *http.Request, webRoot, wo
 		a.link.owner(w, op, data)
 		return
 	}
-	if size != maxBody && !part {
+	if !large && !part {
 		if !a.claim(w) {
 			return
 		}
@@ -519,7 +561,7 @@ func (a *console) servePanel(w http.ResponseWriter, r *http.Request, webRoot, wo
 		return
 	}
 	status := 200
-	if bytes.HasPrefix(out, []byte("{\"error\":")) {
+	if workerResponseHasError(out) {
 		status = 400
 	} else if op == "fileticket" || op == "dbticket" || op == "sealbackup" {
 		a.prepareDownload(w, r, out)

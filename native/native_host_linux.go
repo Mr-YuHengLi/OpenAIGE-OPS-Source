@@ -196,7 +196,7 @@ func (p *nativePortal) agentHost(w http.ResponseWriter,r *http.Request,slot stri
    active=append(active,entry)
   }
  }
- if len(active)>=24||kind=="write"&&l.cancel!=nil{fail(w,429,"agent busy");return}
+ if pendingLaneCount(active, false)>=24||kind=="write"&&l.cancel!=nil{fail(w,429,"agent busy");return}
  if p.hostOps==nil{
   if kind=="info"{reply(w,200,map[string]any{"nonce":q.Nonce,"data":map[string]any{"host":"","epoch":"","term":nil,"permissions":map[string]any{}}});return}
   fail(w,503,"host broker unavailable");return

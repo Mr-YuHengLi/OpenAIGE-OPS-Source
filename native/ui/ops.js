@@ -1718,6 +1718,7 @@ function ops81LegacyCloud(root,id){
    if(!items||!['editable','read_only'].includes(value.Connection)||!items.every(g=>g&&typeof g.ID==='string'&&Array.isArray(g.Rules)))throw Error();
    set('read_only','已连接 · 只读','兼容入口只展示读取到的云规则。');
    groups.innerHTML=items.length?items.map(g=>'<section class="cloudGroup"><div class="cloudGroupHead"><div><h3>'+h(g.Name||'安全组')+'</h3><code>'+h(g.ID)+'</code></div></div>'+
+    (g.RulesPossiblyTruncated===true?notice('规则清单可能不完整','这里只展示已读到的规则。请到阿里云控制台核对完整清单。'):'')+
     (g.Rules.length?'<ul class="ops81CloudRules">'+g.Rules.map(r=>'<li><b>'+h(r.Direction==='ingress'?'入站':r.Direction==='egress'?'出站':'未标明')+'</b><span>'+h(ops83Protocol(r.Protocol||'—'))+' · '+h(r.Range||'—')+'</span><code>'+h(r.SourceCIDR||r.IPv6SourceCIDR||'—')+'</code><small>'+h(r.Policy==='Accept'?'允许':r.Policy==='Drop'?'拒绝':r.Policy||'—')+'</small></li>').join('')+'</ul>':
      (g.Complete===true?notice('未返回规则','本次读到这个安全组，但返回清单为空。'):notice('规则状态未知','没有取得完整规则清单。')))+'</section>').join(''):
     notice('未读取到关联安全组','当前返回为空，不能据此判断公网状态。');
@@ -2829,7 +2830,7 @@ async function render(){
  case 'security':
   session=await api('session');
   return block(row('面板版本号',h(session.version||'版本未记录'),session.version?button('复制版本号','copyversion',session.version):''))+
-   block(title('会话与访问')+row('open',rescue?'密码与 SSH 登录码双重验证':'账号密码 · 登录限速',button('修改密码','password'))+row(rescue?'SSH 隧道':'HTTPS 直连',session.count+' 个会话 · 闲置 30 分钟退出',button('撤销其他会话','revoke'))+row('本次登录最晚截止',stamp(session.until),tag('失败 '+session.failures+' 次',session.failures>0)))+
+   block(title('会话与访问')+row('open',rescue?'密码与 SSH 登录码双重验证':'账号密码 · 登录限速',button('修改密码','password'))+row(rescue?'SSH 隧道':'HTTPS 直连',session.count+' 个会话 · 闲置 30 分钟退出',button('撤销其他会话','revoke'))+row('本次登录最晚截止',stamp(session.until),tag('救援入口失败 '+session.failures+' 次',session.failures>0)))+
    block(row('主机与服务','查看状态、监听端口与运行记录。',button('系统管理','nav','system')))
  }
 }

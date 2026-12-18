@@ -137,7 +137,7 @@ func (p *nativePortal) agentFiles(w http.ResponseWriter,r *http.Request,slot str
    kept=append(kept,pending)
   }
  }
- if len(kept)>=24{fail(w,429,"连接请求繁忙");return}
+ if pendingLaneCount(kept, false)>=24{fail(w,429,"连接请求繁忙");return}
  if p.fileOps==nil{
   if kind=="info"{reply(w,200,map[string]any{"nonce":q.Nonce,"data":map[string]any{"host":"","workspace":"","epoch":"","term":nil,"permissions":[]any{}}});return}
   fail(w,503,"运维目录未登记");return

@@ -58,6 +58,8 @@ type wirePage struct {
 
 var errResponse = errors.New("invalid or incomplete ECS API response")
 
+var errAmbiguousLastPage = fmt.Errorf("%w: full page without a continuation token", errResponse)
+
 const size = 50
 
 func (a Alibaba) call(ctx context.Context, action string, q map[string]string) (wirePage, error) {
@@ -90,8 +92,11 @@ func (a Alibaba) pages(ctx context.Context, action string, q map[string]string, 
 		if p.Next == "" {
 			// A full last page without an explicit continuation might be valid,
 			// but cannot prove an untruncated inventory for safe mutations.
-			if count >= size {
+			if count > size {
 				return errResponse
+			}
+			if count == size {
+				return errAmbiguousLastPage
 			}
 			return nil
 		}
@@ -174,7 +179,7 @@ func (a Alibaba) Groups(ctx context.Context, region, instance string) ([]Group, 
 		}
 		// Readable group rules may still be shown if the membership inventory requires
 		// privileges beyond the appliance's approved scope. Fail closed for mutations.
-		if !a.OnlyRules && vpcID.MatchString(g.VPC) {
+		if !a.OnlyRules && !g.RulesPossiblyTruncated && vpcID.MatchString(g.VPC) {
 			g.Complete = a.members(ctx, &g) == nil
 		}
 		result = append(result, g)
@@ -224,6 +229,10 @@ func (a Alibaba) rules(ctx context.Context, region, id string) (Group, error) {
 		}
 		return len(p.Perms.Rows), nil
 	})
+	if errors.Is(e, errAmbiguousLastPage) {
+		g.RulesPossiblyTruncated = true
+		return g, nil
+	}
 	return g, e
 }
 func (a Alibaba) members(ctx context.Context, g *Group) error {

@@ -12,9 +12,34 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"time"
 )
+
+// Negative AckBy marks a read-only inspection nonce that cannot be acknowledged.
+// Keep the on-disk Pending format and global replay protection across all routes.
+const inspectPendingMarker = -1
+
+func pendingLaneCount(pending []outstanding, inspect bool) int {
+	count := 0
+	for _, entry := range pending {
+		if (entry.AckBy == inspectPendingMarker) == inspect {
+			count++
+		}
+	}
+	return count
+}
+
+func inspectionGrantCurrent(s linkState, q machineRequest, p opsPolicy, key string, now int64) bool {
+	if s.ID != q.ID || s.Key != key || s.Revoked != 0 || s.Deleted != 0 ||
+		s.Policy == nil || s.Policy.Expires <= now || !reflect.DeepEqual(*s.Policy, p) {
+		return false
+	}
+	return slices.ContainsFunc(s.Pending, func(entry outstanding) bool {
+		return entry.Nonce == q.Nonce && entry.AckBy == inspectPendingMarker && entry.Until >= now
+	})
+}
 
 func hasStaticGrants(a []string) bool {
 	return slices.Contains(a, fileWriteGrant) || slices.Contains(a, fileOrganizeGrant)
@@ -46,7 +71,12 @@ func (l *machineLink) serveStaticFileWrite(w http.ResponseWriter, r *http.Reques
 		fail(w, 429, "agent busy")
 		return
 	}
-	defer l.mu.Unlock()
+	locked := true
+	defer func() {
+		if locked {
+			l.mu.Unlock()
+		}
+	}()
 	s, err := l.read()
 	now := time.Now().Unix()
 	if err != nil || s.ID != q.ID || s.Revoked != 0 || s.Deleted != 0 || s.Policy == nil || s.Policy.Expires-now < 30 ||
@@ -77,7 +107,7 @@ func (l *machineLink) serveStaticFileWrite(w http.ResponseWriter, r *http.Reques
 	}
 	s.Pending = active
 	if inspect {
-		if len(active) >= 24 {
+		if pendingLaneCount(active, true) >= 24 {
 			fail(w, 429, "agent busy")
 			return
 		}
@@ -88,11 +118,14 @@ func (l *machineLink) serveStaticFileWrite(w http.ResponseWriter, r *http.Reques
 			fail(w, 429, "inspection busy")
 			return
 		}
-		s.Pending = append(s.Pending, outstanding{Nonce: q.Nonce, Until: now + 65})
+		s.Pending = append(s.Pending, outstanding{Nonce: q.Nonce, Until: now + 65, AckBy: inspectPendingMarker})
 		if l.save(s) != nil {
 			fail(w, 503, "state unavailable")
 			return
 		}
+		// The worker still checks and holds the authoritative grant leases for the read.
+		l.mu.Unlock()
+		locked = false
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
 		data, e := l.siteFileWorker(ctx, q, p, s.Key, i, "scoped-site-inspect")
@@ -100,10 +133,24 @@ func (l *machineLink) serveStaticFileWrite(w http.ResponseWriter, r *http.Reques
 			fail(w, 409, "static file unavailable")
 			return
 		}
+		// No stale content is authorized if the grant changed while the worker ran.
+		// Never wait for a concurrent administrative change to release the slot.
+		if !l.mu.TryLock() {
+			fail(w, 429, "agent busy")
+			return
+		}
+		current, err := l.read()
+		allowed := err == nil && !l.uncertain(current) && l.cancel == nil &&
+			inspectionGrantCurrent(current, q, p, s.Key, time.Now().Unix()) && l.staticPolicyAllowed(p)
+		l.mu.Unlock()
+		if !allowed {
+			fail(w, 403, "site write not granted")
+			return
+		}
 		reply(w, 200, map[string]any{"nonce": q.Nonce, "data": json.RawMessage(data)})
 		return
 	}
-	if len(active) >= 24 || l.cancel != nil {
+	if pendingLaneCount(active, false) >= 24 || l.cancel != nil {
 		fail(w, 429, "agent busy")
 		return
 	}

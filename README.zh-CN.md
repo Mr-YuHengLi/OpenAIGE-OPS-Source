@@ -11,6 +11,8 @@
     cd native
     CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -o native-panel .
 
+Go 1.27.0 是本次验证构建所用的工具链。各模块里的 `go 1.25.0` 声明的是 Go 语言版本基线，并非发布验证所用的工具链版本。
+
 这只会构建面板，不会配置宿主服务，也不等于安装。native-runtime-source 目录提供工作进程和安装器的实现源码，供阅读。这次不提供已签名的安装包、一键安装或保数据的旧版原地升级。已经部署的用户请先保留现有版本，等有受支持的更新路径再升级。
 
 许可见 [LICENSE](LICENSE)；依赖声明见 [第三方声明](THIRD_PARTY_NOTICES.md)。

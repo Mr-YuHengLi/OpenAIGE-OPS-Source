@@ -51,6 +51,8 @@ type Rule struct {
 type Group struct {
 	ID, Region, VPC, Name string
 	Rules                 []Rule
+	// A full final provider page without a token is display-only.
+	RulesPossiblyTruncated bool `json:",omitempty"`
 	// Member instances and attached NICs are from two independent fully paginated APIs.
 	PrimaryMembers []string
 	Secondary      []Attachment
@@ -166,7 +168,7 @@ func (s *Service) writableInventory(inv Inventory, id string) (Group, error) {
 			out = g
 		}
 	}
-	if out == nil || !out.Complete || out.Region != s.cfg.Region || !vpcID.MatchString(out.VPC) ||
+	if out == nil || !out.Complete || out.RulesPossiblyTruncated || out.Region != s.cfg.Region || !vpcID.MatchString(out.VPC) ||
 		!slices.Equal(out.PrimaryMembers, []string{s.cfg.Instance}) {
 		return Group{}, ErrScope
 	}

@@ -513,7 +513,7 @@ func (l *machineLink) serve(w http.ResponseWriter, r *http.Request) {
 		reject(409, "回执已失效")
 		return
 	}
-	if now-s.LastRead < 3 || len(s.Pending) >= 24 {
+	if now-s.LastRead < 3 || pendingLaneCount(s.Pending, false) >= 24 {
 		fail(w, 429, "采样间隔至少 3 秒")
 		return
 	}

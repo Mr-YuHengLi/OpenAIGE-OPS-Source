@@ -376,7 +376,7 @@ func (l *machineLink) executeOperation(w http.ResponseWriter, q machineRequest, 
 		reject(403, "仅通用客户端")
 		return
 	}
-	if len(s.Pending) >= 24 {
+	if pendingLaneCount(s.Pending, false) >= 24 {
 		fail(w, 429, "请稍后重试")
 		return
 	}
