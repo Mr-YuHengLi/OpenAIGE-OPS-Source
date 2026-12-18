@@ -1,5 +1,18 @@
 # 更新记录 / Changelog
 
+## 1.1.5 · 安全维护 / Security maintenance
+
+- 文件上传写入、建目录、删除、移动和复制使用单独的小回执上限。文件列表、下载和其他大回包保留原有额度。
+- 集群状态摘要验证签名长度与小写十六进制编码，兼容内置签名器；自定义发布器也须使用小写。现有智能体文件接口继续接受原有的签名大小写。
+- 保留列表和布尔值等合法成功回包，顶层 `error` 仍算失败。后台回包写入失败只记录限频事件，不记录内容。
+
+- File writes, directory creation, deletion, moves, and copies now use a small receipt limit. File lists, downloads, and other larger responses keep their existing limits.
+- Fleet report verification checks signature length and lowercase hex, as emitted by the built-in signer; custom publishers must use lowercase too. Existing agent file signature encodings remain compatible.
+- Valid array and boolean successes are unchanged, and top-level `error` still denotes failure. Worker response write failures are rate-limited and logged without response content.
+
+仅发布源码，不含安装包或通用原地升级。
+Source only. No installer or general in-place upgrade is provided.
+
 ## 1.1.4 · 安全维护 / Security maintenance
 
 - 文件接口复用统一 Ed25519 验签逻辑，原有权限、签名格式和文件读取上限不变。

@@ -241,6 +241,7 @@ func (p *nativePortal) agentFiles(w http.ResponseWriter, r *http.Request, slot s
 		return
 	}
 	pub, ep := hex.DecodeString(s.Key)
+	// Keep detached signature hex case-insensitive for existing agents.
 	sig, es := hex.DecodeString(q.Signature)
 	frame := machineRequest{audience: "https://" + p.host + r.URL.Path, ID: q.ID, Op: q.Op, At: q.At, Nonce: q.Nonce, Digest: q.Digest, Signature: q.Signature}
 	if ep != nil || es != nil || !verifyPanelEd25519(pub, frame.message(), sig) {

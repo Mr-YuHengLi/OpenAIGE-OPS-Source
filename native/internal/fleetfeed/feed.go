@@ -36,7 +36,24 @@ func message(r Sample) []byte {
 func Sign(key ed25519.PrivateKey, r Sample) Envelope {
 	return Envelope{r, hex.EncodeToString(key.Public().(ed25519.PublicKey)), hex.EncodeToString(ed25519.Sign(key, message(r)))}
 }
+// canonicalHex reports whether s is the lowercase fixed-width form emitted by Sign.
+func canonicalHex(s string, n int) bool {
+	if len(s) != hex.EncodedLen(n) {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func (e Envelope) Valid(pin, origin string, now int64) bool {
+	if !canonicalHex(e.Key, ed25519.PublicKeySize) || !canonicalHex(e.Signature, ed25519.SignatureSize) {
+		return false
+	}
 	k, err := hex.DecodeString(e.Key)
 	sig, err2 := hex.DecodeString(e.Signature)
 	r := e.Report

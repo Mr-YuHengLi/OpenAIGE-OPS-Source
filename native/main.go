@@ -32,7 +32,7 @@ import (
 )
 
 // Set at release build time, never regenerated on service startup.
-var panelVersion = "1.1.4"
+var panelVersion = "1.1.5"
 
 var domain = "ops.example.test"
 
@@ -610,9 +610,7 @@ func (a *console) servePanel(w http.ResponseWriter, r *http.Request, webRoot, wo
 		a.prepareDownload(w, r, out)
 		return
 	}
-	h.Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	w.Write(out)
+	writeWorkerResponse(w, status, out)
 }
 func (a *console) workerLane(op string) chan struct{} {
 	if op == "alerthead" {
