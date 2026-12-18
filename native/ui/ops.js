@@ -56,17 +56,17 @@ function login(hint){ops76.clear();
  auth=false;roster=null;requestedSlot='';clientSlot='';clientInfo=null;lastNotice=0;observerNotice='';incidentFilter='open';incidentSource='';clearPair();renderConnection.last='';samples.length=0;archive=[];chartHours="6";chartTab="network";session={};state={};selected='';siteQuery=siteFilter=certQuery=certFilter=managedSite='';resetFiles();serial++;menu(false);document.title='Openaige OPS';dlg.close();$('#shell').hidden=true;$('#auth').hidden=false;
  view.replaceChildren();$('#panelRelease').textContent='';$('#panel').replaceChildren();$('#login').reset();if(hint)$('#notice').textContent=hint;
 }
-async function api(op,data={},send=fetch,signal,onResponse){
+async function api(op,data={},send=fetch,signal,onResponse,reviewedSiteRevision){
  let r,v;
  try{
-  r=await send('/api/'+op,{method:'POST',signal,headers:{'Content-Type':'application/json','X-Ops-CSRF':session.csrf||''},body:JSON.stringify(['runtimeinstall-status','runtimeinstall','static-controls','owner-firewall'].includes(op)?data:{...data,v:state.v})})
+  r=await send('/api/'+op,{method:'POST',signal,headers:{'Content-Type':'application/json','X-Ops-CSRF':session.csrf||''},body:JSON.stringify(['runtimeinstall-status','runtimeinstall','static-controls','owner-firewall'].includes(op)?data:{...data,v:op==='site'&&reviewedSiteRevision!==undefined?reviewedSiteRevision:state.v})})
  }catch(e){
   if(send!==fetch)throw Object.assign(Error((e?.name==='AbortError'?'已停止发送。':'上传连接中断。')+'再次提交前会核对版本，避免重复发布。'),{uncertain:true});
   throw Error('与面板的连接中断。请先刷新核对结果，避免重复提交。')
  }
  if(auth&&r.status===401&&op!=='login')login('会话已过期，请重新登录。');
  try{v=await r.json()}catch{throw Object.assign(Error('未收到有效的 OPS 数据（HTTP '+r.status+'）。请检查访问入口。'),{uncertain:true})}
- if(!r.ok)throw Object.assign(Error(v?.error||'服务暂时不可用（HTTP '+r.status+'）'),{uncertain:r.status>=500});
+ if(!r.ok)throw Object.assign(Error(v?.error||'服务暂时不可用（HTTP '+r.status+'）'),{uncertain:r.status>=500,httpStatus:r.status});
  onResponse?.(r);
  if(v?.auditWarning===true){
   const message='更改已保存，但操作日志暂未写入。';
@@ -149,12 +149,68 @@ $('nav').innerHTML=navGroup('服务器',['home'])+navGroup('站点',['sites','fi
 const quick={home:'概览',sites:'网站',files:'文件',firewall:'防火墙'};
 $('#dock').innerHTML=list(quick).map(k=>'<button data-act="nav" data-value="'+k+'">'+ico(k)+quick[k]+'</button>').join('')+
  '<button data-act="menu" aria-controls="side" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>更多</button>';
+// Compatibility dialogs do not share the native workspace's draft tracker.
+// Keep only an in-memory baseline for the current submit-capable dialog.
+let compatDraft=null;
+const compatDraftSelector='input:not([type=hidden]):not([type=search]):not([type=button]):not([type=submit]):not([type=reset]),select,textarea';
+const compatDraftFields=()=>$('#panel').querySelectorAll(compatDraftSelector);
+const compatDraftKey=el=>el.name?JSON.stringify([el.tagName,el.type,el.name,el.type==="radio"?el.value:""]):"";
+const compatDraftValue=el=>el.matches('[type=checkbox],[type=radio]')?el.checked:
+ el.multiple&&el.options?JSON.stringify([...el.selectedOptions].map(x=>x.value)):el.value;
+function compatDraftOpened(action){
+ const frame=compatDraft=action?{baseline:new WeakMap(),named:new Map(),touched:false}:null;
+ if(!frame)return;
+ const capture=()=>{
+  frame.named.clear();
+  for(const el of compatDraftFields()){
+   // File selections and password content are never copied into the baseline.
+   if(el.type==='password'||el.type==='file')continue;
+   const value=compatDraftValue(el),key=compatDraftKey(el);
+   frame.baseline.set(el,value);
+   // Re-rendered controls use their previous value only when their field was unique.
+   if(key)frame.named.set(key,frame.named.has(key)?null:{value})
+  }
+ };
+ capture();
+ // Some fields initialise their dependent values just after modal() returns.
+ queueMicrotask(()=>{if(compatDraft===frame&&dlg.open&&!frame.touched)capture()})
+}
+function compatDraftInput(e){
+ if(compatDraft&&e.target.closest('#panel')&&e.target.matches(compatDraftSelector))compatDraft.touched=true
+}
+form.addEventListener('input',compatDraftInput);
+form.addEventListener('change',compatDraftInput);
+// Scope return-focus to the activated control and the dialog that it opened.
+let compatActionOrigin=null,compatModalOrigin=null,compatModalEpoch=0;
+const compatVisibleControl=el=>el instanceof HTMLElement&&el.isConnected&&
+ !el.matches(':disabled')&&!el.closest('[hidden],[inert]')&&!!el.getClientRects().length&&getComputedStyle(el).visibility==='visible';
+function compatOriginFor(el){
+ if(!(el instanceof HTMLButtonElement)||!el.dataset.act)return null;
+ const region=el.closest('#top,#view');
+ return region?{el,region:region.id,act:el.dataset.act,value:el.dataset.value??'',page}:null
+}
+function compatIdleFocus(original){
+ const active=document.activeElement;
+ return !active||active===document.body||active===document.documentElement||active===original
+}
+function compatFocusAfterSave(origin,epoch,ticket){
+ if(!origin||!auth||dlg.open||compatModalEpoch!==epoch||serial!==ticket||page!==origin.page||
+   !compatIdleFocus(origin.el))return;
+ const same=[...document.getElementById(origin.region).querySelectorAll('button[data-act]')].filter(el=>
+  el.dataset.act===origin.act&&(el.dataset.value??'')===origin.value&&compatVisibleControl(el));
+ if(same.length===1){same[0].focus({preventScroll:true});return}
+ const heading=$('#top h1');
+ if(compatVisibleControl(heading)){if(!heading.hasAttribute('tabindex'))heading.tabIndex=-1;heading.focus({preventScroll:true})}
+}
 function modal(content,fn=null,label='确认'){
+ compatModalEpoch++;
+ if(!dlg.open)compatModalOrigin=compatActionOrigin||compatOriginFor(document.activeElement);
  delete $('#panel').dataset.retry;
  $('#panel').innerHTML=content;$('#problem').textContent='';
  $('#submit').disabled=false;
  $('#cancel').textContent=fn?'取消':'关闭';$('#submit').textContent=label;$('#submit').hidden=!fn;
  modalAction=fn;
+ compatDraftOpened(fn);
  const heading=$('#panel').querySelector('.assetField,#basket')&&$('#panel').querySelector('h2');
  if(heading){heading.tabIndex=-1;heading.setAttribute('autofocus','');heading.classList.add('ops80FocusTitle')}
  if(!dlg.open)dlg.showModal();
@@ -162,14 +218,33 @@ function modal(content,fn=null,label='确认'){
 }
 function discardOK(){
  const editor=form.querySelector('.editor');
- return !editor||editor.defaultValue===editor.value||window.confirm('还有未发布的修改，确认放弃？')
+ const editorChanged=editor&&!editor.readOnly&&editor.defaultValue!==editor.value;
+ const draft=compatDraft;
+ const queued=modalAction&&$('#panel').querySelector('#basket #queue .queued');
+ const fieldChanged=modalAction&&draft?.touched&&Array.from(compatDraftFields()).some(el=>{
+  if(el.disabled||el.readOnly||el===editor)return false;
+  if(el.type==='file')return !!el.files?.length;
+  if(el.type==='password')return !!el.value;
+  if(draft.baseline.has(el))return compatDraftValue(el)!==draft.baseline.get(el);
+  const prior=draft.named.get(compatDraftKey(el));
+  if(prior)return compatDraftValue(el)!==prior.value;
+  if(el.matches('[type=checkbox],[type=radio]'))return el.checked!==el.defaultChecked;
+  if(el.tagName!=='SELECT')return el.value!==el.defaultValue;
+  const options=[...el.options];
+  if(el.multiple)return options.some(o=>o.selected!==o.defaultSelected);
+  const initial=options.filter(o=>o.defaultSelected).at(-1)??options.find(o=>!o.disabled&&!o.closest('optgroup:disabled'));
+  return el.selectedOptions[0]!==initial
+ });
+ return !(editorChanged||queued||fieldChanged)||window.confirm('还有未保存的内容。确定放弃修改并关闭吗？')
 }
 $('#cancel').onclick=()=>{if(discardOK())dlg.close()};
 dlg.oncancel=e=>{if(form.hasAttribute('aria-busy')||!discardOK())e.preventDefault()};
-dlg.addEventListener('close',()=>{if(!dlg.open){modalAction=null;$('#panel').replaceChildren()}});
+dlg.addEventListener('close',()=>{if(!dlg.open){modalAction=null;compatDraft=null;compatModalOrigin=null;$('#panel').replaceChildren()}});
 form.onsubmit=async e=>{
  e.preventDefault();if(!modalAction||$('#submit').disabled)return;
  const data=new FormData(form),run=modalAction,caption=$('#submit').textContent;
+ const source=compatModalOrigin,epoch=compatModalEpoch,inForm=form.contains(document.activeElement)?document.activeElement:null;
+ let interruption='';
  delete form.dataset.commitAudit;
  $('#submit').disabled=$('#cancel').disabled=true;$('#problem').textContent='';
  form.setAttribute('aria-busy','true');
@@ -178,14 +253,29 @@ form.onsubmit=async e=>{
  try{
   const value=await run(Object.fromEntries(data),data);
   const audit=form.dataset.commitAudit;
-  if(modalAction===run&&value!==false){dlg.close();await refresh();if(audit||!$('.uploadDone'))toast(audit||(typeof value==='string'?value:'已完成'))}
+  if(modalAction===run&&value!==false){
+   dlg.close();const loading=refresh(),ticket=serial;await loading;
+   if(audit||!$('.uploadDone'))toast(audit||(typeof value==='string'?value:'已完成'));
+   compatFocusAfterSave(source,epoch,ticket)
+  }
   else if(audit)toast(audit)
  }catch(e){
-  if(dlg.open&&modalAction===run){$('#submit').textContent=e.paused?'继续上传':$('#panel').dataset.retry?'核对并重试':caption;$('#problem').textContent=e.message;$('#problem').scrollIntoView({block:'nearest'})}
+  if(dlg.open&&modalAction===run){
+   interruption=e.paused===true?'resume':'failed';
+   $('#submit').textContent=interruption==='resume'?'继续上传':$('#panel').dataset.retry?'核对并重试':caption;$('#problem').textContent=e.message;$('#problem').scrollIntoView({block:'nearest'})}
  }finally{
   if(freeze)$('#panel').inert=false;
   delete form.dataset.commitAudit;
-  form.removeAttribute('aria-busy');$('#submit').disabled=$('#cancel').disabled=false
+  form.removeAttribute('aria-busy');$('#submit').disabled=$('#cancel').disabled=false;
+  if(interruption&&dlg.open&&modalAction===run&&compatModalEpoch===epoch){
+   const nowhere=compatIdleFocus(null)||document.activeElement===dlg;
+   if(interruption==='resume'){
+    // A deliberate focus elsewhere remains untouched while the transfer is paused.
+    if(nowhere&&compatVisibleControl($('#submit')))$('#submit').focus({preventScroll:true})
+   }else if((nowhere||document.activeElement===inForm)&&form.contains(inForm)&&compatVisibleControl(inForm)){
+    inForm.focus({preventScroll:true})
+   }
+  }
  }
 };
 function confirmOp(label,desc,op,params={},btn='确认'){
@@ -244,12 +334,21 @@ async function navigate(key,fromHistory=false,fileSite=''){
  document.title=tabs[page][0]+' · Openaige OPS';
  view.innerHTML='<div class="loading">正在读取服务器…</div>';
  $('#top').innerHTML='';window.scrollTo(0,0);
- const loaded=refresh(),request=serial;
+ const loaded=refresh(key==='files'&&!fromHistory?fileSite:''),request=serial;
  await loaded;
  if(restore&&auth&&page===key&&serial===request&&window.scrollY===0&&!view.querySelector('.empty'))window.scrollTo(0,restore)
 }
-async function refresh(){
+async function refresh(directoryFocus=''){
  const id=++serial;
+ const tracked=typeof directoryFocus==='string'&&directoryFocus&&page==='files'&&selected===directoryFocus;
+ let moved=false;
+ const noteFocus=e=>{if(e.target!==document.body&&e.target!==document.documentElement)moved=true};
+ if(tracked)document.addEventListener('focusin',noteFocus);
+ const returnDirectoryFocus=target=>{
+  if(!tracked||moved||id!==serial||!auth||dlg.open||page!=='files'||selected!==directoryFocus||
+     (document.activeElement!==document.body&&document.activeElement!==document.documentElement))return;
+  if(target?.isConnected&&view.contains(target))target.focus({preventScroll:true})
+ };
  try{
   if(page==='link'){
    $('#top').innerHTML='<div><h1>'+tabs.link[0]+'</h1><small>'+desc.link+'</small></div><div class="controls">'+iconBtn('刷新','refresh','','refresh')+button('智能体签名','agent-signing')+button('复制安装指令','installation','','primary')+'</div>';
@@ -282,13 +381,16 @@ async function refresh(){
   const pageHeading='<div><h1>'+tabs[page][0]+'</h1><small>'+h(subtitle)+'</small></div><div class="controls">'+toolbar+mainAction+'</div>';
   $('#top').innerHTML=manager?'<div><h1>文件管理</h1></div><div class="controls">'+button('网站根目录','nav','files')+'</div>':pageHeading;
   if(page==='incidents')checkInbox();
-  const html=await render();if(id===serial){view.innerHTML=html.html??html;html.ready?.();if(page==='files'){if(manager&&$('.filepanel'))$('#top').innerHTML=pageHeading;alignPath()}}
+  const html=await render();if(id===serial){view.innerHTML=html.html??html;html.ready?.();if(page==='files'){if(manager&&$('.filepanel'))$('#top').innerHTML=pageHeading;alignPath();if(manager)returnDirectoryFocus(view.querySelector('#fileRows'))}}
  }catch(e){
   if(id===serial&&auth){
    if(page==='link')showConnectionNotice('暂时无法读取名册',e.message);
-   else view.innerHTML=empty('读取失败',e.message,'refresh','重试')
+   else{
+    view.innerHTML=empty('读取失败',e.message,'refresh','重试');
+    returnDirectoryFocus(view.querySelector('.empty button[data-act="refresh"]'))
+   }
   }
- }
+ }finally{if(tracked)document.removeEventListener('focusin',noteFocus)}
 }
 const unitLabels={'oa-vault.service':'隔离备份执行','oa-certs.service':'站点证书任务','oa-jobs.service':'定时任务执行','ops-check':'验收进程','oa-console.service':'管理面板','oa-sites.service':'网站网关','oa-certs.timer':'站点证书续签','oa-jobs.timer':'定时任务','oa-vault.timer':'隔离备份','oa-apps.timer':'应用巡检','oa-apps.path':'应用发布监听','oa-certs.path':'新域名监听','oa-proof.service':'域名验证','ssh.service':'SSH 救援','openaige-acme-renew.timer':'独立证书续签'};
 const samples=[];
@@ -558,15 +660,51 @@ function selector(){
  const head='<span class="ops101SiteMark">'+glyph('web')+'</span><span class="ops101SiteText"><small>当前网站</small><b title="'+h(name)+'">'+h(name)+'</b></span>';
  if(!sites.length)return '<div class="ops101SitePicker"><div class="ops101SiteTrigger" aria-disabled="true">'+head+'</div></div>';
  const arrow='<svg class="ops101SiteChevron" aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m5.5 8 4.5 4.5L14.5 8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+ const count=sites.length+' 个站点';
+ const search=sites.length>8?'<label class="ops101SiteSearch">'+glyph('search')+'<input type="search" data-file-site-query aria-label="搜索域名或站点名称" placeholder="搜索域名或站点名称" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search"></label>':'';
  return '<details class="ops101SitePicker" data-file-site-picker><summary class="ops101SiteTrigger" aria-label="当前网站 '+h(name)+'，切换网站">'+head+arrow+'</summary>'+
-  '<div class="ops101SiteMenu" role="group" aria-label="选择网站"><div class="ops101SiteMenuTitle"><span>切换网站</span><span>'+sites.length+' 个站点</span></div>'+
+  '<div class="ops101SiteMenu" role="group" aria-label="选择网站"><div class="ops101SiteMenuTitle"><span>切换网站</span><span data-file-site-count data-total="'+sites.length+'" role="status" aria-atomic="true">'+count+'</span></div>'+search+
+  '<div class="ops101SiteResults">'+
    sites.map(k=>{const chosen=k===current,domain=ops78Domain(k);return '<button type="button" class="ops101SiteOption" data-file-site="'+h(k)+'"'+(chosen?' aria-current="true"':'')+'><span title="'+h(domain)+'">'+h(domain)+'</span>'+(chosen?glyph('check'):'')+'</button>'}).join('')+
-  '</div></details>'
+   (search?'<p class="ops101SiteEmpty" data-file-site-empty hidden>没找到匹配站点，试试其他关键词。</p>':'')+
+  '</div></div></details>'
+}
+function ops101FileSiteFilter(picker){
+ const q=picker.querySelector('[data-file-site-query]');
+ if(!q)return;
+ const terms=q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+ const matches=[...picker.querySelectorAll('[data-file-site]')].reduce((n,opt)=>{
+  const site=state.sites[opt.dataset.fileSite],domains=Array.isArray(site?.domains)?site.domains:[];
+  const label=[opt.firstElementChild.textContent,opt.dataset.fileSite,...domains].join(' ').toLowerCase();
+  opt.hidden=terms.some(term=>!label.includes(term));
+  return n+Number(!opt.hidden)
+ },0);
+ const count=picker.querySelector('[data-file-site-count]');
+ const label=terms.length?'找到 '+matches+' / '+count.dataset.total+' 个站点':count.dataset.total+' 个站点';
+ if(count.textContent!==label)count.textContent=label;
+ picker.querySelector('[data-file-site-empty]').hidden=matches>0;
+ picker.querySelector('.ops101SiteResults').scrollTop=0
+}
+function ops101FileSiteReset(picker){
+ const q=picker.querySelector('[data-file-site-query]');
+ if(q&&q.value){q.value='';ops101FileSiteFilter(picker)}
 }
 function ops101FileSiteClose(picker,restore=false){
  picker.open=false;
+ ops101FileSiteReset(picker);
  if(restore)picker.querySelector('summary')?.focus({preventScroll:true})
 }
+function ops101FileSiteSearch(e){
+ const q=e.target.closest?.('[data-file-site-query]');
+ const picker=q?.closest('[data-file-site-picker][open]');
+ if(picker&&!e.isComposing)ops101FileSiteFilter(picker)
+}
+document.addEventListener('input',ops101FileSiteSearch);
+document.addEventListener('compositionend',ops101FileSiteSearch);
+document.addEventListener('toggle',e=>{
+ const picker=e.target;
+ if(picker.matches?.('[data-file-site-picker]:not([open])'))ops101FileSiteReset(picker)
+},true);
 document.addEventListener('click',e=>{
  const picker=document.querySelector('[data-file-site-picker][open]');
  if(!picker)return;
@@ -585,21 +723,27 @@ document.addEventListener('focusin',e=>{
 });
 document.addEventListener('keydown',e=>{
  const picker=e.target.closest?.('[data-file-site-picker]');
- if(!picker||e.altKey||e.ctrlKey||e.metaKey)return;
+ if(!picker||e.isComposing||e.altKey||e.ctrlKey||e.metaKey)return;
  if(e.key==='Escape'&&picker.open){e.preventDefault();ops101FileSiteClose(picker,true);return}
- if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key)||(!picker.open&&['Home','End'].includes(e.key)))return;
- const opts=[...picker.querySelectorAll('[data-file-site]')];
+ const query=e.target.matches?.('[data-file-site-query]');
+ if(query&&e.key==='Enter')e.preventDefault();
+ if(query&&!['ArrowDown','ArrowUp','Enter'].includes(e.key))return;
+ if(!['ArrowDown','ArrowUp','Home','End','Enter'].includes(e.key)||(!query&&e.key==='Enter')||(!picker.open&&['Home','End'].includes(e.key)))return;
+ const opts=[...picker.querySelectorAll('[data-file-site]:not([hidden])')];
  if(!opts.length)return;
  e.preventDefault();picker.open=true;
  const at=opts.indexOf(e.target),active=opts.findIndex(b=>b.getAttribute('aria-current')==='true');
  const step=e.key==='ArrowUp'?-1:1;
- const i=e.key==='Home'?0:e.key==='End'?opts.length-1:at<0?(active<0?(step>0?0:opts.length-1):active):(at+step+opts.length)%opts.length;
+ const i=e.key==='Home'?0:e.key==='End'?opts.length-1:query?(step>0?0:opts.length-1):
+  at<0?(active<0?(step>0?0:opts.length-1):active):(at+step+opts.length)%opts.length;
  opts[i].focus()
 });
 const day=t=>t?new Date(t*1000).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}):'—';
-const certLabels={ready:'自动续签',issuing:'验证中',pending:'排队中',error:'需检查',local:'自签轮换',external:'外部管理'};
+const certLabels={ready:'证书已登记',issuing:'验证中',pending:'等待检查',error:'需检查',local:'自签轮换',external:'外部管理'};
 const dnsLabels={matched:'A 已匹配',absent:'无 A 记录',mismatch:'A 指向不符',ipv6:'需核对 IPv6',mixed:'解析不一致',partial:'部分查询失败',unavailable:'DNS 查询失败',stale:'解析快照过期',unknown:'解析待核实'};
 function certHint(c){
+ if(opsCertHelperBlocked(c))return ['续签受阻','辅助服务未验证'];
+ if(c.state==='disabled')return ['续签未启用','没有已核实的 OPS 续签安排'];
  const dns=dnsLabels[c.dnsState]||'解析待核实',reason=c.policy||'';
  if(c.state==='dns'){
   if(c.method==='dns')return ['等待授权',reason];
@@ -620,14 +764,14 @@ function certHint(c){
  }
  return [certLabels[c.state]||c.type,reason]
 }
-const needsCheck=c=>['error','dns','retry','external'].includes(c.state);
+const needsCheck=c=>opsCertHelperBlocked(c)||['error','dns','retry','external'].includes(c.state);
 function siteCertificate(k){
  const domains=state.sites[k].domains;
  const certs=domains.map(d=>state.certs.items.find(c=>c.domain===d)).filter(Boolean);
  const ready=certs.filter(c=>c.state==='ready').length;
  let label;
  if(certs.length&&certs.every(c=>certHint(c)[0]===certHint(certs[0])[0]))label=certHint(certs[0])[0];
- else if(ready===domains.length)label='全部自动续签';
+ else if(ready===domains.length)label='全部证书已登记';
  else if(certs.some(needsCheck))label='需检查 '+certs.filter(needsCheck).length+' 个域名';
  else if(certs.every(c=>c.state==='local'))label='自签自动轮换';
  else if(certs.some(c=>['pending','issuing'].includes(c.state)))label='正在签发';
@@ -754,6 +898,37 @@ function ops87Named(label,act,value,displayName,style=''){
  return button(label,act,value,style).replace('<button ','<button aria-label="'+h(label+' · '+displayName)+'" ')
 }
 let siteQuery='',siteFilter='',managedSite='';
+let opsSiteFocusOrigin=null;
+// Only the directory-to-manager transition moves focus, not background repaints.
+async function opsSiteFocusTransition(k,trigger,returning){
+ const activeOrigin=opsSiteFocusOrigin;
+ if(returning)opsSiteFocusOrigin=null;
+ else opsSiteFocusOrigin={site:k,named:trigger.hasAttribute('aria-label')};
+ let moved=false;
+ const noteFocus=e=>{if(e.target!==document.body&&e.target!==document.documentElement&&e.target!==trigger)moved=true};
+ document.addEventListener('focusin',noteFocus,true);
+ try{
+  managedSite=returning?'':k;
+  const loaded=navigate('sites'),ticket=serial;
+  await loaded;
+  const active=document.activeElement;
+  if(!auth||moved||dlg.open||document.hidden||page!=='sites'||ticket!==serial||
+     managedSite!==(returning?'':k)||
+     (active&&active!==document.body&&active!==document.documentElement&&active!==trigger))return;
+  const visible=el=>el?.isConnected&&!el.matches(':disabled')&&!el.closest('[hidden],[inert]')&&
+     el.getClientRects().length>0&&getComputedStyle(el).visibility==='visible';
+  const h2=returning?null:view.querySelector('.ownerSiteManage [data-ops-site-focus]');
+  if(visible(h2)){h2.focus();return}
+  const buttons=[...view.querySelectorAll('#siteRows button[data-act="siteops"]')].filter(
+    b=>b.dataset.value===k&&visible(b));
+  const wanted=activeOrigin?.site===k?activeOrigin.named:true;
+  const target=buttons.find(b=>b.hasAttribute('aria-label')===wanted)||buttons[0]||
+    view.querySelector('#siteSearch,.empty button[data-act="refresh"]');
+  if(visible(target)){target.focus();return}
+  const title=$('#top h1');
+  if(visible(title)){title.tabIndex=-1;title.focus()}
+ }finally{document.removeEventListener('focusin',noteFocus,true)}
+}
 function sitePage(){
  if(Object.hasOwn(state.sites,managedSite))return managedSiteView(managedSite);
  const filters={'':'全部状态','本机启用':'本机启用','待发布':'待发布','已暂停':'已暂停'};
@@ -791,7 +966,7 @@ function managedSiteView(k){
  const tls=(state.certs?.items||[]);
  return '<div class="ownerSiteManage">'+
   block(button('返回网站列表','sitesdirectory','','quiet')+
-   '<div class="siteManageHead">'+title(s.domains[0],k+' · '+location)+tag(managerSiteState(s),!s.enabled)+'</div>'+
+   '<div class="siteManageHead">'+title(s.domains[0],k+' · '+location).replace('<h2>','<h2 tabindex="-1" data-ops-site-focus>')+opsUnifiedSiteStatus(s)+'</div>'+
    '<p>当前版本：'+release+'</p>'+primary,'siteManageSummary')+
   '<div class="siteManageGrid">'+
   block(title('网站配置','域名、站点状态和运行方式。')+
@@ -827,16 +1002,51 @@ function certificateHead(s){
  const checked=s.certs.checked,at=s.certs.asOf||checked,live=s.units['oa-certs.timer']==='active';
  const trusted=s.certs.items.filter(c=>c.type==='CA 签发'&&c.expires>at).length;
  const problem=s.certs.items.filter(c=>certificateIssue(c,at)).length;
- return panelTitle('自动申请与续签',tag(live?'定时器运行中':'检查计时器',!live))+
-  '<p>'+trusted+' 个可信证书 · '+problem+' 个需关注</p>'+
-  '<small>'+(checked?'最近检查 '+stamp(checked):'等待首次检查')+' · 验证失败按计划自动重试</small>'
+ return panelTitle('证书与续签',tag(live?'计时器在运行 · 不代表续签已启用':'计时器未核实运行',!live))+
+  '<p>'+trusted+' 份未到期 CA 证书记录 · '+problem+' 个需关注</p>'+
+  '<small>'+(checked?'最近检查 '+stamp(checked):'等待首次检查')+' · 这是快照，不是线上 HTTPS 实测</small>'
 }
-const certificateIssue=(c,at)=>needsCheck(c)||!!(c.expires&&c.expires-at<14*86400);
+const certificateIssue=(c,at)=>opsCertHelperBlocked(c)||needsCheck(c)||!!(c.expires&&c.expires-at<14*86400);
+const opsCertWhen=t=>Number.isSafeInteger(t)&&t>0&&t<253402243200;
+const opsCertTime=t=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(t*1000);
+const opsCertPolicyDenied=c=>c.method==='disabled'||c.reason==='NO_EXACT_DOMAIN_RULE'||c.policy==='当前未授权自动续签，原证书保留';
+const opsCertHelperBlocked=c=>c.state==='disabled'&&c.reason==='HELPER_UNVERIFIED'&&!opsCertPolicyDenied(c);
 function certRenewalPolicy(c){
- if(c.state==='external'||c.method==='import')return '外部管理，不由 OPS 自动续签';
- if(c.method==='private'||c.state==='local')return '本机自签轮换，不是公网可信证书';
- if(c.method==='http'||c.method==='dns')return '计划自动续签 · '+c.method.toUpperCase()+'-01';
- return '自动续签方式未确认'
+ if(opsCertHelperBlocked(c))return '辅助服务未验证，OPS 续签未启用';
+ if(c.state==='disabled'||c.method==='disabled')return 'OPS 续签未启用';
+ if(c.state==='external'||c.method==='import')return '由外部管理，不由 OPS 续签';
+ if(c.method==='private'||c.state==='local')return '本机自签轮换，不是公网续签';
+ if(c.method==='http'||c.method==='dns')return '已记录 '+c.method.toUpperCase()+'-01 验证方式；启用状态未核实';
+ return 'OPS 续签未确认'
+}
+function opsCertEvidence(c,snapshot){
+ const observed=snapshot?.checked,reported=snapshot?.asOf;
+ const at=opsCertWhen(reported)?reported:opsCertWhen(observed)?observed:0;
+ const canDate=opsCertWhen(c.attemptedAt)&&opsCertWhen(observed)&&c.attemptedAt<=observed&&c.attemptedAt<=at;
+ const disabled=c.state==='disabled'||c.method==='disabled'||c.state==='external'||c.method==='import';
+ const mode=certRenewalPolicy(c);
+ const last=c.state==='retry'?'上次未通过':c.state==='dns'?'上次预检未通过':c.state==='issuing'?'正在处理':'暂无可核对的尝试记录';
+ const lastNote=canDate&&(c.state==='retry'||c.state==='dns')?opsCertTime(c.attemptedAt)+'（北京时间）':
+  (c.state==='retry'||c.state==='dns'?'没有尝试时间，不能用快照时间代替':'成功后可能不保留尝试记录');
+ const record=opsCertWhen(c.expires)&&at&&['CA 签发','本机自签'].includes(c.type);
+ const material=record?(c.expires>at?'证书记录仍在有效期内':'证书记录已过期'):'没有可核对的有效期';
+ const materialNote=(record?'到期 '+opsCertTime(c.expires)+'（北京时间） · ':'')+'服务中的 HTTPS 证书未核验';
+ const next=opsCertHelperBlocked(c)?'等待验证辅助服务':disabled?'无 OPS 续签安排':at&&opsCertWhen(c.retry)?
+  (c.retry<=at?'已到复检窗口，待后台检查':(c.state==='retry'?'最早重试 ':'预计复检 ')+opsCertTime(c.retry)+'（北京时间）'):
+  at&&opsCertWhen(c.renewAt)?
+   (c.renewAt<=at?'已到更新窗口，待后台检查':'预计更新窗口 '+opsCertTime(c.renewAt)+'（北京时间）'):
+   '下次时间未核实';
+ return [['上次尝试',last,lastNote],['当前证书',material,materialNote],['下次计划',next,mode]]
+}
+function opsCertEvidenceRows(c,snapshot){
+ return '<dl class="opsCertEvidence" aria-label="续签证据">'+opsCertEvidence(c,snapshot).map(([k,v,n])=>
+  '<div><dt>'+h(k)+'</dt><dd><strong>'+h(v)+'</strong><small>'+h(n)+'</small></dd></div>').join('')+'</dl>'
+}
+function opsCertReadReason(c,reason){
+ if(opsCertHelperBlocked(c))return '辅助服务尚未通过验证，本轮不会发起 OPS 续签';
+ if(c.state==='ready'&&(c.method==='http'||c.method==='dns'))return '有 ACME 证书记录，实际续签状态需独立核对';
+ if(c.state==='pending'&&!c.method)return '等待首次取得证书状态';
+ return reason
 }
 function certificateCards(s){
  const q=certQuery.trim().toLowerCase(),at=s.certs.asOf||s.certs.checked;
@@ -845,14 +1055,12 @@ function certificateCards(s){
  const win=ops76.windowOf('certs',matched.sort((a,b)=>Number(certificateIssue(b,at))-Number(certificateIssue(a,at))||a.expires-b.expires),JSON.stringify([q,certFilter])),found=win.items;
  if(!found.length)return empty('没有匹配的证书','可以查找域名、验证状态或错误码。','clearcerts','清除筛选');
  return found.map(c=>{
-  const expiry=c.expires?'到期 '+day(c.expires):'尚未签发';
-  const next=c.retry?(c.retry<=at?'待下轮检查':(c.state==='retry'?'最早重试 ':'计划复检 ')+stamp(c.retry)):c.renewAt?'预计更新 '+day(c.renewAt):'';
   const [stateLabel,reason]=certHint(c),expiring=c.expires&&c.expires-at<14*86400;
   const status=c.expires&&c.expires<=at?'已过期':expiring&&!needsCheck(c)?'即将到期':stateLabel;
   const label=c.domain===location.hostname?'管理面板':'网站';
   const note=c.type==='本机自签'&&c.state!=='local'?'临时自签 · ':'';
-  return block('<small class="certGroup">'+label+'</small>'+row(h(c.domain),h(note+reason),tag(status,certificateIssue(c,at)))+
-   row(h(expiry),h([certRenewalPolicy(c),next].filter(Boolean).join(' · ')),button('诊断','diagnose',c.domain)+button('详情','certinfo',c.domain)),'cert')
+  return block('<small class="certGroup">'+label+'</small>'+row(h(c.domain),h(note+opsCertReadReason(c,reason)),tag(status,certificateIssue(c,at)))+
+   opsCertEvidenceRows(c,s.certs)+row('证书操作','',button('诊断','diagnose',c.domain)+button('详情','certinfo',c.domain)),'cert')
  }).join('')+win.footer
 }
 function certificatePage(s){
@@ -949,6 +1157,16 @@ function dbSiteField(current=''){
  return '<label>归属网站<select name="site">'+option('','不归属（独立数据库）',current)+
   list(state.sites||{}).map(k=>option(k,state.sites[k].domains[0]+' · '+k,current)).join('')+'</select></label>'
 }
+// A host's SSH access does not establish availability of site SFTP.
+function ops110FileTransfer(k){
+ if(rescue||!auth||!ops78IsLocal(k))return '';
+ const s=state.sites[k];
+ return '<details class="ops110FileTransfer"><summary>文件传输方式 <small>SFTP 未接入</small></summary>'+
+  '<div><p>当前面板未提供站点 SFTP 连接。已有 SSH 管理授权不等于本站的 SFTP 权限。</p>'+
+  (s.size>0?'<p>如果手头已有审核过的 ZIP，可以选择它，核对本站后确认发布。仅打开页面不会上传或发布。</p>'+
+   button('前往发布确认','deploy-managed',k):'<p>还没有已发布版本，请从网站管理完成首次部署。</p>')+
+  '</div></details>'
+}
 function filePanel(){
  const s=state.sites[selected],parts=folder?folder.split('/'):[];
  const sep='<span aria-hidden="true">›</span>';
@@ -960,8 +1178,8 @@ function filePanel(){
  const receipt=recentUpload?.path===folder?'<div class="uploadDone">'+glyph('check')+
   '<span>'+(recentUpload.warning?h(recentUpload.warning):'已上传 '+recentUpload.count+' 项')+(recentUpload.replaced?' · 替换 '+recentUpload.replaced:'')+'</span>'+
   button('撤回本次','siteback',selected+':'+recentUpload.previous)+iconBtn('关闭上传提示','dismissUpload','','close')+'</div>':'';
- const storage='<div class="fileUsage ops83FileUsage"><span>'+h(formatKind(s))+' · '+h(siteStatus(s))+'</span>'+ops83Storage('网站文件已用',s.size,'site','liveFileUse')+'</div>';
- return block(release+storage+receipt+
+ const storage='<div class="fileUsage ops83FileUsage"><span class="opsUnifiedContext"><b>'+h(formatKind(s))+'</b>'+opsUnifiedSiteStatus(s)+'</span>'+ops83Storage('网站文件已用',s.size,'site','liveFileUse')+'</div>';
+ return block(release+storage+ops110FileTransfer(selected)+receipt+
   '<div class="filegrid"><section class="sidebar" aria-label="网站目录">'+treeMenu()+'</section>'+
   '<section class="explorer"><div class="pathbar">'+iconBtn('浏览目录','tree','','tree')+
     (folder?iconBtn('返回上级目录','folder',parentDir(folder),'back'):iconBtn('返回网站根目录','nav','files','back'))+'<div class="trail" role="group" aria-label="文件路径">'+trail+'</div>'+iconBtn('目录操作','dirtools','','more')+'</div>'+
@@ -2078,21 +2296,27 @@ function ops88Limit(value,perSite=false){
 }
 function ops88Schedule(s){
  const p=s.backupPolicy,j=s.jobs?.daily,plan=s.jobPlans?.daily,clock=s.units?.['oa-jobs.timer'];
- const verified=p?.timezone==='Asia/Shanghai'&&p?.plannedAt==='12:00';
- const heading=(verified?'每天 12:00':'目标每天 12:00')+'（北京时间）';
+ const zone=p?.timezone==='Asia/Shanghai',job=j?.kind==='backup';
+ const fixed=/^([0-9]{1,2})\s+([0-9]{1,2})\s+\*\s+\*\s+\*$/.exec(typeof j?.cron==='string'?j.cron.trim():'');
+ const dailyAt=!job?'':fixed&&Number(fixed[1])<60&&Number(fixed[2])<24?
+  fixed[2].padStart(2,'0')+':'+fixed[1].padStart(2,'0'):
+  (j.cron==null||j.cron==='')&&/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(j.at)?j.at:'';
+ const heading=!zone||!job?'计划待核实':(dailyAt?'每天 '+dailyAt:'自定义计划')+'（北京时间）';
  const fail=text=>({heading,text,active:false});
- if(!verified)return fail('自动计划待核实');
- if(!j||j.kind!=='backup')return fail('未找到每日快照任务');
- if(j.at!=='12:00')return fail('当前任务时间与计划不一致');
- if(j.enabled===false)return fail('每日快照任务已暂停');
+ if(!zone)return fail('自动计划时区待核实');
+ if(!job)return fail('未找到自动快照任务');
+ if(j.enabled===false)return fail('自动快照任务已暂停');
  if(j.enabled!==true)return fail('任务开关待核实');
  if(clock==='inactive'||clock==='failed')return fail('调度服务未运行');
  if(clock!=='active')return fail('调度服务状态待核实');
  const at=s.checked||s.metrics?.time||0;
  if(!Number.isSafeInteger(at)||at<=0||!Number.isSafeInteger(plan?.due)||
-    plan.due<=0||Math.abs(plan.due-at)>172800)return fail('下次执行时间待核实');
- const elapsed=(plan.due+28800)%86400;
- if(!plan.retrying&&(elapsed<43200||elapsed>=43260))return fail('下次执行时间与计划不一致');
+    plan.due<=0||plan.due>=253402243200||(dailyAt&&Math.abs(plan.due-at)>172800))return fail('下次执行时间待核实');
+ if(dailyAt&&!plan.retrying){
+  const [hour,minute]=dailyAt.split(':').map(Number),expect=hour*3600+minute*60;
+  const elapsed=(plan.due+28800)%86400;
+  if(elapsed<expect||elapsed>=expect+60)return fail('下次执行时间与计划不一致')
+ }
  const timing=taskDue(j,plan,at);
  if(plan.retrying||plan.due<=at||plan.late)return fail(timing.label);
  return {heading,text:'下次 '+timing.label,active:true};
@@ -2194,11 +2418,29 @@ function sealBackup(k){
    return false
   },'生成加密副本')
 }
-async function verifyBackup(k){
+function opsBackupRecheckScope(k){
+ const flow={pending:Promise.resolve()};
+ // Restore focus only from this backup dialog, after any underlying repaint.
+ dlg.addEventListener('close',()=>{
+  const epoch=compatModalEpoch;
+  void flow.pending.then(()=>requestAnimationFrame(()=>{
+   if(!auth||dlg.open||page!=='backup'||epoch!==compatModalEpoch|| (!compatIdleFocus(null)&&!dlg.contains(document.activeElement)))return;
+   const choices=[...view.querySelectorAll('button[data-act="verifybackup"]')].filter(el=>
+    el.dataset.value===k&&compatVisibleControl(el));
+   if(choices.length===1){choices[0].focus({preventScroll:true});return}
+   const title=$('#top h1');
+   if(compatVisibleControl(title)){if(!title.hasAttribute('tabindex'))title.tabIndex=-1;title.focus({preventScroll:true})}
+  }))
+ },{once:true});
+ return flow
+}
+async function verifyBackup(k,flow=null){
  const version=state.v,id=serial,v=state.backups.find(b=>b.id===k);
  if(!v||v.invalid&&!v.retry)return;
- modal(title('正在校验快照','核对 SHA-256，解包并检查文件、数据库与任务。线上数据保持不变。')+'<progress class="verifyProgress" aria-label="正在校验"></progress>');
- const marker=$('.verifyProgress');
+ if(page==='backup'&&!flow)flow=opsBackupRecheckScope(k);
+ let retryButton=null;
+ modal(title('正在校验快照')+'<div class="verifyInfo" data-ops-backup-check role="status" aria-atomic="true">正在核对 SHA-256，并解包检查文件、数据库与任务。线上数据保持不变。</div>');
+ const marker=$('[data-ops-backup-check]');
  try{
   const r=await api('verifybackup',{name:k});
   if(!auth||serial!==id||!dlg.open||!marker.isConnected)return;
@@ -2217,10 +2459,30 @@ async function verifyBackup(k){
     return false
    },'继续恢复')
  }catch(e){
-  if(auth&&serial===id&&dlg.open&&marker.isConnected)
-   modal(title('校验未通过',e.message)+row('当前版本保持不变','请核对快照文件或选择其他备份。'))
+  if(auth&&serial===id&&dlg.open&&marker.isConnected){
+   modal(title('校验未通过',e.message)+row('当前版本保持不变','请核对快照文件或选择其他备份。')+
+    (flow?'<button type="button" id="opsBackupRecheck" disabled>重新校验</button><small id="opsBackupRecheckNote" role="status">正在核对快照是否仍可校验。</small>':''));
+   retryButton=$('#opsBackupRecheck');
+  }
  }finally{
-  if(auth&&serial===id&&page==='backup')await refresh()
+  if(auth&&serial===id&&page==='backup'&&dlg.open){
+   const pending=refresh();if(flow)flow.pending=pending;await pending
+  }
+  if(retryButton?.isConnected&&dlg.open&&auth&&page==='backup'){
+   const note=$('#opsBackupRecheckNote');
+   const pinned=()=>view.querySelector('.snapshotTop')&&state.backups?.find(b=>b.id===k&&b.sha256===v.sha256&&(!b.invalid||b.retry));
+   if(!pinned()){
+    note.textContent='原恢复点已变更或列表未核实，请关闭后重新选择。';return
+   }
+   note.textContent='只重新校验本次选择的快照，不执行恢复。';
+   retryButton.disabled=false;
+   retryButton.onclick=()=>{
+    if(!dlg.open||page!=='backup'||!auth||!pinned())return;
+    retryButton.disabled=true;void verifyBackup(k,flow)
+   };
+   if(compatIdleFocus(null)||document.activeElement===dlg||document.activeElement===$('#panel'))
+    retryButton.focus({preventScroll:true})
+  }
  }
 }
 let incidentFilter='open',incidentSource='',lastNotice=0,observerNotice='',pollingHealth=false;
@@ -2494,12 +2756,60 @@ async function previewService(action){
   '<small>不更改生产服务、网站、端口或安全策略。</small>',
   async()=>{await api('svcapply',{name,ticket:p.ticket,confirm:true});return '已'+label+'，可查看状态记录'},'确认'+label)
 }
+// Runtime center only: installer status, catalog availability and a version record are different facts.
+function opsRuntimeDirectory(s,install,loading=false){
+ const e=s?.engines,entries=s?.nodeVersions,keys=Object.keys(ops101RuntimePackages);
+ const record=e&&typeof e==='object'&&!Array.isArray(e)?e:{};
+ const node=ops89Version(record.node)?record.node:'';
+ const read=!!e&&typeof e==='object'&&!Array.isArray(e)&&
+  (!Object.hasOwn(record,'node')||!!node)&&Array.isArray(entries)&&entries.length<=32&&
+  entries.every(x=>ops89Version(x?.version))&&new Set(entries.map(x=>x.version)).size===entries.length&&
+  (!!node||!entries.length);
+ const catalog=new Set(read?entries.map(x=>x.version):[]);
+ const installRows=new Map(ops101RuntimeRows(install).map(x=>[x.version,x.state]));
+ const versions=[...new Set([...catalog,...keys.map(k=>ops101RuntimePackages[k]),...(node?[node]:[])])]
+  .sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+ const mark=(name,note,badge,mute=true)=>row(h(name),h(note),tag(badge,mute));
+ const nodeRow=v=>{
+  const status=installRows.get(v),canCreate=catalog.has(v);
+  if(canCreate&&status&&!['ready','unavailable'].includes(status))
+   return mark('Node.js '+v,'安装记录与建站目录不一致，请刷新核对。','状态待核验');
+  if(canCreate)
+   return mark('Node.js '+v,'已进入运行目录，发布时仍需检查应用入口。','建站表单可选',false);
+  if(status==='ready')
+   return mark('Node.js '+v,read?'安装已完成，建站目录尚未收录此版本。':'安装已完成，当前无法核对建站目录。',
+    read?'已安装 · 暂不可选':'已安装 · 待核验');
+  if(status==='not_installed')
+   return mark('Node.js '+v,'安装服务报告尚未安装此版本。','未安装');
+  if(['queued','installing','failed'].includes(status))
+   return mark('Node.js '+v,'安装未完成，暂不作为建站选项。',ops101RuntimeStates[status]);
+  return mark('Node.js '+v,v===node?'本机有版本记录，尚无可核验的建站可用状态。':'未取得可信的安装或建站状态，不能据此判定未安装。','未核验')
+ };
+ const other=(key,label)=>mark(label,ops89Version(record[key])?
+  '本机版本记录：'+record[key]+'。仅有版本记录，未核验实际运行。':'暂无本机版本记录，不能据此判定未安装。','未核验');
+ return '<section aria-label="运行环境" data-ops-runtime-directory="'+(loading?'checking':'checked')+'">'+block(title('运行环境',loading?'正在核对安装记录…':'安装完成和建站可选是两回事；发布时仍会做运行检查。')+
+  mark('静态网站','无需安装应用运行组件。','内置可用',false)+
+  versions.map(nodeRow).join('')+other('php','PHP')+other('python','Python · WSGI'))+'</section>'
+}
+
 async function render(){
  const s=state;
  switch(page){
  case 'home':return dashboard(s);
  case 'incidents':return incidentPage(s.monitor);
- case 'system':return systemPage(s);
+ case 'system':{
+  const sys=systemPage(s),ticket=serial,local=rescue;
+  return {html:(sys.html??sys)+opsRuntimeDirectory(s,null,!local),ready:()=>{
+   sys.ready?.();
+   const host=view.querySelector('[data-ops-runtime-directory]');
+   if(local||!host)return;
+   const ctrl=new AbortController(),cancel=setTimeout(()=>ctrl.abort(),2600);
+   api('runtimeinstall-status',{},fetch,ctrl.signal).catch(()=>null).then(installer=>{
+    if(auth&&page==='system'&&serial===ticket&&host.isConnected)
+     host.outerHTML=opsRuntimeDirectory(s,installer);
+   }).finally(()=>clearTimeout(cancel))
+  }}
+ }
  case 'diag':return diagnostics(s);
  case 'sites':return list(s.sites).length?sitePage():noSite();
  case 'apps':return (selected?appRows():noSite())+block(title('运行环境','动态应用发布前检测入口，切换失败保留原版本。')+list(s.engines).map(n=>row(engines[n],instructions[n],tag(s.engines[n]))).join(''))+
@@ -2535,17 +2845,18 @@ function transmit(url,opts){
  return new Promise((resolve,reject)=>{
   const xhr=new XMLHttpRequest(),meter=document.createElement('div');
   meter.className='transmit';
-  meter.innerHTML='<div><span role="status">正在发送…</span><progress max="100" aria-label="发送进度"></progress></div><button type="button">停止发送</button>';
+  meter.innerHTML='<div><span class="opsUploadStatus" role="status" aria-atomic="true">正在发送…</span></div><button type="button">停止发送</button>';
   $('.actions').prepend(meter);
-  const text=meter.querySelector('span'),bar=meter.querySelector('progress'),stop=meter.querySelector('button');
-  const finish=()=>{stop.hidden=true;bar.value=100;text.textContent='发送完成，等待服务器确认…'};
+  const text=meter.querySelector('.opsUploadStatus'),stop=meter.querySelector('button');
+  const finish=()=>{stop.hidden=true;text.textContent='发送完成，等待服务器确认…'};
   xhr.open('POST',url);xhr.timeout=150000;
   for(const [key,value] of Object.entries(opts.headers))xhr.setRequestHeader(key,value);
   stop.onclick=()=>{stop.disabled=true;xhr.abort()};
   xhr.upload.onprogress=e=>{
    if(!e.lengthComputable||stop.hidden)return;
    if(e.loaded>=e.total)return finish();
-   bar.value=Math.floor(100*e.loaded/e.total);text.textContent='正在发送 · '+bar.value+'%'
+   const label='正在发送 · '+Math.floor(100*e.loaded/e.total)+'%';
+   if(text.textContent!==label)text.textContent=label
   };
   xhr.upload.onload=finish;
   xhr.onerror=xhr.ontimeout=()=>reject(Error('network'));
@@ -2631,7 +2942,7 @@ function ops89Options(src){
    .sort((a,b)=>a.value.localeCompare(b.value,undefined,{numeric:true}));
  }
  const value=state.engines?.[src];
- return ops89Version(value)?[{value,label:value+' · 本机已安装'}]:[];
+ return ops89Version(value)?[{value,label:value+' · 本机目录有记录'}]:[];
 }
 function ops89Selection(src,value,site){
  const same=!!site&&src===sourceOf(site);
@@ -2753,15 +3064,32 @@ function ops101WireRuntime(host,readChoice,paintChoice){
   void load() // Recheck after returning from another type, including an interrupted first check.
  }
 }
+
+function opsUnifiedSiteStatus(site){
+ const label=managerSiteState(site);
+ return '<span class="opsUnifiedState" data-tone="'+(!site.enabled?'quiet':site.upstream||site.size?'active':'pending')+'">'+h(label)+'</span>'
+}
+function opsUnifiedRuntimeSummary(src){
+ if(!['node','php','python'].includes(src))return {tone:'quiet',text:''};
+ const current=Object.hasOwn(state.engines||{},src)&&ops89Version(state.engines[src]);
+ const reported=ops89Options(src).length;
+ const validNode=src!=='node'||Array.isArray(state.nodeVersions);
+ if(current&&validNode&&reported)return {tone:'active',text:'运行目录报告 '+reported+' 个可选版本'};
+ return {tone:'pending',text:'暂无可选版本'};
+}
+
 function sourceFields(site){
- return '<label>应用类型<select name="source" id="source">'+
+ return '<label class="opsUnifiedField">应用类型<select name="source" id="source">'+
   [['无需应用运行时',['static','proxy']],['应用运行时',['node','php','python']]].map(([label,kinds])=>
    '<optgroup label="'+h(label)+'">'+kinds.map(n=>option(n,ops89Types[n],sourceOf(site))).join('')+'</optgroup>').join('')+
   '</select></label>'+
-  '<label hidden><span id="runtimeChoiceLabel">运行版本</span><select name="runtimeChoice" id="runtimeChoice" aria-describedby="sourcehint" disabled></select></label>'+
-  '<details id="ops101RuntimeSetup" class="engineHelp" hidden><summary>按需安装 Node.js 版本</summary><div data-rt-rows></div><small>安装不会保存或切换网站。请在就绪后从上方手动选择版本。</small><div class="controls"><button type="button" class="quiet" data-rt-check>刷新安装状态</button><span role="status" data-rt-feedback></span></div></details>'+
-  '<label hidden>切换方式<select name="method"></select></label>'+
-  '<div class="engineHelp" id="sourcehint" aria-live="polite"></div>'+
+  '<label class="opsUnifiedField" hidden><span id="runtimeChoiceLabel">运行版本</span><select name="runtimeChoice" id="runtimeChoice" aria-describedby="sourcehint" disabled></select></label>'+
+  '<div id="opsUnifiedRuntimeSummary" class="opsUnifiedRuntimeReview" hidden>'+
+   '<div id="opsRuntimeInventory" class="opsUnifiedRuntimeDetail" role="status" aria-live="polite" aria-atomic="true">'+
+   '<span class="opsUnifiedState" data-runtime-status></span><small data-runtime-note></small></div>'+
+   '<button type="button" class="quiet opsUnifiedRuntimeRefresh" data-runtime-refresh aria-controls="opsRuntimeInventory">刷新可用版本</button></div>'+
+  '<label class="opsUnifiedField" hidden>切换方式<select name="method"></select></label>'+
+  '<div class="engineHelp opsUnifiedHint" id="sourcehint" aria-live="polite"></div>'+
   assetField(site?'发布包':'首次发布 ZIP（可稍后上传）',true)+
   input('应用健康检查路径','health',site?.health||'/','maxlength="120" required')
 }
@@ -2769,9 +3097,12 @@ function wireSource(site,mode,plan={}){
  const f=form.elements,submit=$('#submit'),redraw=wireAsset(true,site?zipUploadMax:firstZipUploadMax);
  const show=(el,on)=>{el.disabled=!on;el.parentElement.hidden=!on};
  const saved=new Map(),health=new Map();
- let prior='';
- function choices(src,keep){
-  const same=!!site&&src===sourceOf(site),installed=ops89Options(src);
+ let prior='', catalogSrc='', catalogPhase='', pendingChoice='', catalogSerial=0, catalogRequest;
+ const summary=$('#opsUnifiedRuntimeSummary'),inventory=$('#opsRuntimeInventory'),
+       status=summary.querySelector('[data-runtime-status]'),note=summary.querySelector('[data-runtime-note]'),
+       refresh=summary.querySelector('[data-runtime-refresh]');
+ function choices(src,keep,verified=true){
+  const same=!!site&&src===sourceOf(site),installed=verified?ops89Options(src):[];
   const current=same?(src==='node'?ops80NodeVersion(site):src==='proxy'?site.upstream:(installed[0]?.value||'')):'';
   const retained=current&&!installed.some(o=>o.value===current);
   const previous=keep===undefined&&saved.has(src)?saved.get(src):keep;
@@ -2792,7 +3123,11 @@ function wireSource(site,mode,plan={}){
  const update=(reset,catalogOnly=false)=>{
   const src=f.source.value,proxy=src==='proxy',dynamic=!proxy&&src!=='static';
   if(reset){
-   if(prior){saved.set(prior,f.runtimeChoice.value);health.set(prior,f.health.value)}
+   if(prior){
+    const selected=f.runtimeChoice.value;
+    saved.set(prior,selected||((catalogSrc===prior&&['checking','unavailable'].includes(catalogPhase))?pendingChoice:''));
+    health.set(prior,f.health.value)
+   }
    choices(src);
    f.file.value='';redraw();
    f.health.value=health.get(src)??(src===sourceOf(site)?site?.health||'/':'/');
@@ -2830,9 +3165,22 @@ function wireSource(site,mode,plan={}){
    const enabled=f.enabled?f.enabled.checked:site.enabled;
    hint+=!enabled?' 保存后网站仍暂停。':dynamic&&site.size?' 启动检测通过后才会切换。':'';
   }
-  const singleUnavailable=(src==='php'||src==='python')&&!ops89Options(src).length;
-  const noLocal=singleUnavailable?' 当前面板未提供此类运行环境的按需安装。':'';
-  $('#sourcehint').textContent=(error||(dynamic&&!ops89Options(src).some(o=>o.value===value)?'当前运行环境未就绪；保存不会更换运行版本。':hint))+noLocal;
+  const phase=catalogSrc===src?catalogPhase:'';
+  const runtime=phase==='checking'?{tone:'pending',text:'正在核对运行目录…'}:
+   phase==='unavailable'?{tone:'pending',text:'暂时无法核对运行目录'}:opsUnifiedRuntimeSummary(src);
+  summary.hidden=!dynamic;
+  const retained=src==='node'&&!!site&&src===sourceOf(site)&&value===ops80NodeVersion(site)&&
+   !!value&&(phase!=='ready'||!ops89Options(src).some(o=>o.value===value));
+  const detail=retained?'保留原站设置，不代表这个版本仍可选。':
+   phase==='unavailable'?'点「刷新可用版本」重试，不会改动网站。':
+   phase==='checking'?'正在读取服务器状态，不会改动网站。':
+   runtime.tone==='active'?'这里只选择已有版本，不会自动安装。':'目录没有报告可选版本；未开放安装入口。';
+  if(status.textContent!==runtime.text)status.textContent=runtime.text;
+  if(note.textContent!==detail)note.textContent=detail;
+  status.dataset.tone=runtime.tone;
+  inventory.setAttribute('aria-busy',String(phase==='checking'));
+  refresh.setAttribute('aria-disabled',String(!dynamic||phase==='checking'));
+  $('#sourcehint').textContent=(error||(dynamic&&!ops89Options(src).some(o=>o.value===value)?'当前运行环境未就绪；保存不会更换运行版本。':hint));
   if($('#deployAck')&&!catalogOnly){
    $('#deployAck input').checked=false;
    $('#deployAck span').textContent=proxy?'确认切换反向代理，保留原文件。':'确认用 ZIP 替换整站目录，旧版可回滚。'
@@ -2840,20 +3188,57 @@ function wireSource(site,mode,plan={}){
   submit.textContent=publish?'发布':changed?'确认切换':quick?'完成':site?'保存':'创建网站';
   if(!catalogOnly)$('#problem').textContent=''
  };
- const addon=ops101WireRuntime($('#ops101RuntimeSetup'),()=>f.source.value,()=>{
-  if(f.source.value==='node'){choices('node',f.runtimeChoice.value);update(false,true)}
- });
- f.source.onchange=()=>{update(true);addon()};f.method.onchange=f.runtimeChoice.onchange=()=>update(false);
+ async function probeFreshCatalog(){
+  const source=f.source,src=source.value,id=++catalogSerial;
+  const priorPending=catalogSrc===src&&catalogPhase==='unavailable'?pendingChoice:'';
+  catalogRequest?.abort();
+  catalogSrc=src;catalogPhase='';
+  if(!['node','php','python'].includes(src)||!auth||!dlg.open||!session.csrf)return;
+  const request=new AbortController(),owner=modalAction,marker=session.csrf;
+  catalogRequest=request;
+  const live=()=>catalogSerial===id&&dlg.open&&auth&&form.elements.source===source&&
+   source.value===src&&modalAction===owner&&session.csrf===marker;
+  const wanted=f.runtimeChoice.value||priorPending||(saved.get(src)||'');
+  pendingChoice=wanted;catalogPhase='checking';
+  choices(src,wanted,false);update(false,true);
+  function adopt(data){
+   const engines={...state.engines};
+   const reported=data?.engines?.[src];
+   if(ops89Version(reported))engines[src]=reported;
+   else delete engines[src];
+   state.engines=engines;
+   if(src==='node')state.nodeVersions=Array.isArray(data?.nodeVersions)?data.nodeVersions:[]
+  }
+  const timer=setTimeout(()=>request.abort(),8000);
+  try{
+   const data=await api('overview',{section:'sites'},fetch,request.signal);
+   if(request.signal.aborted)throw Error();
+   if(!live())return;
+   if(!data?.engines||typeof data.engines!=='object'||Array.isArray(data.engines)||
+    (src==='node'&&!Array.isArray(data.nodeVersions)))throw Error();
+   adopt(data);catalogPhase='ready'
+  }catch{
+   if(!live())return;
+   adopt(null);catalogPhase='unavailable'
+  }finally{clearTimeout(timer)}
+  // Change only the runtime inventory. Keep the draft, upload, acknowledgement and revision.
+  choices(src,wanted);update(false,true)
+ }
+ refresh.onclick=()=>{
+  if(refresh.getAttribute('aria-disabled')!=='true'&&summary.isConnected&&dlg.open&&auth&&form.contains(summary))void probeFreshCatalog()
+ };
+ f.source.onchange=()=>{update(true);void probeFreshCatalog()};
+ f.method.onchange=f.runtimeChoice.onchange=()=>update(false);
  if(f.enabled)f.enabled.onchange=()=>update(false);
- update(true);addon()
+ update(true);void probeFreshCatalog()
 }
-async function stagedZip(f,limit=zipUploadMax){
+async function stagedZip(f,limit=zipUploadMax,reviewedRevision=state.v){
  if(!f?.name||!f.size||f.size>limit||!/\.zip$/i.test(f.name))throw Error('请选择不超过 '+size(limit)+' 的 ZIP 发布包');
  const oldVersion=state.v,panel=$('#panel'),owner=modalAction;
  const valid=()=>auth&&dlg.open&&$('#panel')===panel&&modalAction===owner&&state.v===oldVersion;
  if(panel.dataset.retry){
   const latest=await api('overview',{section:'files'});
-  if(!valid()||latest.v!==oldVersion)throw Error('服务器版本已变化，未重复提交。请刷新核对线上结果');
+  if(!valid()||latest.v!==reviewedRevision)throw Error('服务器版本已变化，未重复提交。请刷新核对线上结果');
  }
  const [block]=await stageFiles([{file:f,name:f.name,dir:'',replace:false}],valid);
  if(!valid())throw Error('当前版本已变化，请刷新后继续');
@@ -2875,31 +3260,81 @@ function suggestSiteName(domains,sites){
  for(let i=2;Object.hasOwn(sites,name);i++)name=base+'-'+i;
  return name
 }
+// The worker's pre-write revision check has no structured error code.
+const opsSiteStaleDraft=e=>(e?.httpStatus===400||e?.httpStatus===409)&&e.message==='已有其他变更，请刷新后再提交';
 async function siteForm(k,quick=false){
  const s=Object.hasOwn(state.sites,k)?state.sites[k]:null;
  const plan=s?.size?await api('runtimeplan',{name:k,release:s.release}):{};
+ const draft=!s&&!quick?{blocked:false,loading:false,revision:undefined,sites:null}:null;
+ let gate,reload,note;
  const heading=quick?title('切换运行环境',s.domains[0]+' · '+(s.upstream?'反向代理':ops80EngineName(kindOf(s),s))+' · '+siteStatus(s)):
   title(s?'设置网站':'新建网站','首行是主域名。每个域名独立申请、续签证书。')+
   area('绑定域名，每行一个','domains',s?.domains.join('\n'),'required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="example.com"')+idInput('站点标识',k);
- modal(heading+sourceFields(s)+(quick?'<small>域名及证书不变。可在「历史版本」回滚。</small>':check('启用网站',s?.enabled??true)),
+ modal(heading+sourceFields(s)+(quick?'<small>域名及证书不变。可在「历史版本」回滚。</small>':check('启用网站',s?.enabled??true))+
+  (draft?'<div data-ops-site-draft-review hidden><button type="button" class="quiet" data-ops-site-draft-read>刷新状态，保留草稿</button><small role="status" aria-atomic="true"></small></div>':''),
   async v=>{
+   if(draft?.blocked)throw Error('请先刷新服务器状态；当前草稿仍保留。');
    const {typeChanged,switchedNode}=ops89Selection(v.source,v.runtimeChoice,s);
    const changed=typeChanged||switchedNode;
    if(quick&&!changed)return '运行环境未变更';
    const domains=quick?s.domains:v.domains.trim().toLowerCase().split(/[\s,，]+/);
    if(domains.length>16||new Set(domains).size!==domains.length)throw Error('最多绑定 16 个域名，请去掉重复项');
-   if(!s&&Object.hasOwn(state.sites,v.name))throw Error('站点标识已在使用，请更换');
+   if(!s&&Object.hasOwn(draft?.sites||state.sites,v.name))throw Error('站点标识已在使用，请更换');
    const q={name:quick?k:v.name,edit:!!s,release:s?.release,enabled:quick?s.enabled:!!v.enabled,domains,...sourceData(v,s)};
    if(v.method)q.method=v.method;
-   if(v.file?.name||v.method==='zip'||(typeChanged&&s.size&&!q.upstream&&!v.method))Object.assign(q,await stagedZip(v.file,s?zipUploadMax:firstZipUploadMax));
+   const revision=draft?.revision??state.v;
+   if(v.file?.name||v.method==='zip'||(typeChanged&&s.size&&!q.upstream&&!v.method))Object.assign(q,await stagedZip(v.file,s?zipUploadMax:firstZipUploadMax,revision));
    if(changed)$('#submit').textContent='切换中…';
-   try{await sendAsset('site',q)}catch(e){if(e.uncertain)$('#panel').dataset.retry='true';throw e}finally{if(changed)$('#submit').textContent='确认切换'}
+   try{
+    if(draft?.revision!==undefined)await api('site',q,undefined,undefined,undefined,revision);
+    else await sendAsset('site',q)
+   }catch(e){
+    if(e.uncertain)$('#panel').dataset.retry='true';
+    if(draft&&gate.isConnected&&dlg.open&&opsSiteStaleDraft(e)){
+     draft.blocked=true;draft.rejectedRevision=revision;
+     gate.hidden=false;reload.hidden=false;$('#submit').hidden=true;
+     note.textContent='服务器状态已变化。域名、其他填写项和已选文件都还在。';
+     requestAnimationFrame(()=>{
+      if(gate.isConnected&&dlg.open&&draft.blocked&&
+         (document.activeElement===document.body||document.activeElement===dlg))reload.focus({preventScroll:true})
+     });
+    }
+    throw e
+   }finally{if(changed)$('#submit').textContent='确认切换'}
    if(!s){siteQuery=siteFilter='';selected=v.name;resetFiles()}
    else if(changed&&selected===k)resetFiles();
    const result=changed?(q.enabled?'已切换到':'已保存，网站仍暂停 · ')+(q.upstream?'反向代理':ops80EngineName(q.runtime,q)):'已保存';
-   return result+(domains.some(d=>!s?.domains.includes(d))?'，证书已自动排队':'')
+   return result+(domains.some(d=>!s?.domains.includes(d))?'；证书状态请到「证书」页查看':'')
   },'保存');
  wireSource(s,quick?'runtime':'settings',plan);
+ if(draft){
+  gate=$('[data-ops-site-draft-review]');reload=gate.querySelector('[data-ops-site-draft-read]');note=gate.querySelector('[role="status"]');
+  const owner=modalAction,seat=serial;
+  const live=()=>auth&&dlg.open&&gate.isConnected&&owner===modalAction&&seat===serial;
+  reload.onclick=async()=>{
+   if(!live()||!draft.blocked||draft.loading||form.hasAttribute('aria-busy'))return;
+   draft.loading=true;reload.setAttribute('aria-disabled','true');
+   note.textContent='正在读取服务器状态，不会提交网站。';
+   try{
+    const latest=await api('overview',{section:'sites'});
+    if(!live())return;
+    if(typeof latest?.v!=='string'||!/^[a-f0-9]{24}$/.test(latest.v)||
+       latest.v===draft.rejectedRevision||!latest.sites||typeof latest.sites!=='object'||Array.isArray(latest.sites))
+     throw Error('尚未取得更新后的服务器状态');
+    // Keep this revision scoped to the open draft. Do not repaint or promote a stale page's state.
+    draft.revision=latest.v;draft.sites=latest.sites;draft.blocked=false;
+    const focused=document.activeElement===reload;
+    reload.hidden=true;$('#submit').hidden=false;$('#problem').textContent='';
+    note.textContent='状态已刷新，草稿和文件未改动。核对后再点「创建网站」。';
+    if(focused)$('#submit').focus({preventScroll:true})
+   }catch(e){
+    if(live())note.textContent='未能刷新服务器状态，草稿仍保留。请重试。';
+   }finally{
+    draft.loading=false;
+    if(live())reload.removeAttribute('aria-disabled')
+   }
+  };
+ }
  if(!s){
   const {domains,name}=form.elements;
   let custom=false;
@@ -3255,9 +3690,9 @@ async function stageFiles(batch,ready){
  const chunk=2*1024**2,items=[],parts=new Map();
  const meter=document.createElement('div');
  meter.className='transmit';
- meter.innerHTML='<div><span role="status">正在校验文件…</span><progress max="100" aria-label="上传进度"></progress></div><button type="button">暂停上传</button>';
+ meter.innerHTML='<div><span class="opsUploadStatus" role="status" aria-atomic="true">正在校验文件…</span></div><button type="button">暂停上传</button>';
  $('.actions').prepend(meter);
- const text=meter.querySelector('span'),bar=meter.querySelector('progress'),pause=meter.querySelector('button');
+ const text=meter.querySelector('.opsUploadStatus'),pause=meter.querySelector('button');
  let paused=false,controller;
  pause.onclick=()=>{paused=true;pause.disabled=true;controller?.abort()};
  function guard(){
@@ -3280,6 +3715,7 @@ async function stageFiles(batch,ready){
   }
   guard();
   const hashes=[...parts.keys()],present=[];
+  if(hashes.length)text.textContent='核对已暂存分块…';
   for(let i=0;i<hashes.length;i+=48){
    guard();present.push(...(await api('blockcheck',{hashes:hashes.slice(i,i+48)})).present);
   }
@@ -3289,8 +3725,7 @@ async function stageFiles(batch,ready){
   const resumed=present.length>0;
   for(const [hash,part] of parts){
    guard();
-   bar.value=Math.floor(sent/total*100);
-   text.textContent=(resumed?'续传':'上传')+' · '+bar.value+'% · '+size(sent)+' / '+size(total);
+   text.textContent=(resumed?'续传':'上传')+' · '+Math.floor(sent/total*100)+'% · '+size(sent)+' / '+size(total);
    controller=new AbortController();
    const timer=setTimeout(()=>controller.abort(),60000);
    try{
@@ -3545,7 +3980,7 @@ async function textEditor(file){
  };
  field.oninput()
 }
-async function act(op,k){
+async function act(op,k,trigger){
  if(op.startsWith('db-'))return dbUI.act(op,k);
  if(op.startsWith('fleet-'))return fleetUI.act(op,k);
  const file=selected&&state.sites[selected]?fileContext(k):null;
@@ -3569,7 +4004,7 @@ async function act(op,k){
   $('#trend').innerHTML=trend();return
  }
  case 'nav':return navigate(k);
- case 'refresh':return refresh();
+ case 'refresh':return refresh(page==='files'&&trigger?.closest('#view .empty')?selected:'');
  case 'issues':{
   const pending=systemIssues(state);
   return modal(title('待处理事项',stamp(state.metrics.time)+' · 主机、证书、备份和定时任务')+
@@ -3588,9 +4023,10 @@ async function act(op,k){
    }).join('')+row('域名设置','首行是主域名，可按行添加、调整或移除域名。',button('编辑域名','site',k)))
  }
  case 'sitesdirectory':
-  managedSite='';return navigate('sites');
+  return opsSiteFocusTransition(managedSite,trigger,true);
  case 'siteops':
   if(!Object.hasOwn(state.sites,k))return refresh();
+  if(page==='sites'&&trigger?.closest('#siteRows'))return opsSiteFocusTransition(k,trigger,false);
   managedSite=k;return navigate('sites');
  case 'site-cert-status':
   if(state.certs?.items.some(c=>c.domain===k))return act('certinfo',k);
@@ -3805,7 +4241,7 @@ case 'hostopen':return openHostTerminal();
  case 'certinfo':{
   const c=state.certs.items.find(x=>x.domain===k);
   if(!c)return modal(title('证书状态已变化','请刷新后再查看。'));
-  return modal(title(k,c.policy)+row('当前证书',h(c.type))+row('自动续签',h(certRenewalPolicy(c)))+row('验证方式',h(({http:'HTTP-01 · 80 端口',dns:'DNS-01 · TXT 记录',private:'本机轮换',import:'外部导入'})[c.method]||'等待检查'))+row('到期时间',h(day(c.expires)))+row('续期或重试',c.retry?stamp(c.retry):c.renewAt?day(c.renewAt):'等待检查')+row('签发者',h(c.issuer||'—'))+row('序列号',h(c.serial))+row('SHA-256',h(c.fingerprint)))
+  return modal(title(k,opsCertReadReason(c,c.policy))+opsCertEvidenceRows(c,state.certs)+row('类型',h(c.type))+row('验证方式',h(({http:'HTTP-01 · 80 端口',dns:'DNS-01 · TXT 记录',private:'本机轮换',import:'外部导入'})[c.method]||'等待检查'))+row('到期时间',h(day(c.expires)))+row('签发者',h(c.issuer||'—'))+row('序列号',h(c.serial))+row('SHA-256',h(c.fingerprint)))
  }
  case 'cert':return modal(title('立即检查证书','检查域名解析和续签计划。只替换已通过验证的证书，不重复申请未到期的证书。'),async()=>{await api('cert');return '已提交，稍后刷新检查时间与序列号'},'提交');
  case 'backup':return modal(title('立即备份','保存网站、文件、数据库、路由与任务配置。'),async()=>{const r=await api('backup');return r.warning||'快照已创建'},'开始');
@@ -3825,7 +4261,12 @@ case 'hostopen':return openHostTerminal();
 }
 document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-act]');if(!b||b.disabled)return;
- b.disabled=true;b.setAttribute('aria-busy','true');try{await act(b.dataset.act,b.dataset.value||'')}catch(err){if(dlg.open)$('#problem').textContent=err.message;else toast(err.message)}finally{b.disabled=false;b.removeAttribute('aria-busy')}
+ const origin=!dlg.open?compatOriginFor(b):null;
+ if(origin)compatActionOrigin=origin;
+ b.disabled=true;b.setAttribute('aria-busy','true');try{await act(b.dataset.act,b.dataset.value||'',b)}catch(err){if(dlg.open)$('#problem').textContent=err.message;else toast(err.message)}finally{
+  b.disabled=false;b.removeAttribute('aria-busy');
+  if(origin&&compatActionOrigin===origin)compatActionOrigin=null
+ }
 });
 view.addEventListener('compositionend',e=>{if(e.target.id==='fileSearch'){fileQuery=e.target.value;repaintFiles()}});
 view.oninput=e=>{
@@ -3883,6 +4324,29 @@ let sampling=false,lastActivity=Date.now(),jobsSample=0;
 const tracksHost=()=>['home','system'].includes(page)&&!!$('#gauges');
 setInterval(checkInbox,30000);
 for(const event of ['pointerdown','keydown','wheel'])addEventListener(event,()=>lastActivity=Date.now(),{passive:true});
+// Certificates can advance independently of the focused controls.
+let opsCertPendingPaint=null;
+function opsPaintPendingCerts(){
+ const paint=opsCertPendingPaint;
+ if(!paint)return;
+ if(!auth||paint.serial!==serial||paint.page!==page||paint.site!==managedSite||paint.overview!==state){
+  opsCertPendingPaint=null;return
+ }
+ if(document.hidden||dlg.open||view.matches(':focus-within')||(page==='sites'&&view.querySelector('details[open]')))return;
+ if(page==='certs'&&$('#certRows')){
+  $('#certHead').innerHTML=certificateHead(state);$('#certRows').innerHTML=certificateCards(state)
+ }else if(page==='sites'&&managedSite&&Object.hasOwn(state.sites,managedSite)&&view.querySelector('.ownerSiteManage')){
+  view.innerHTML=managedSiteView(managedSite)
+ }
+ opsCertPendingPaint=null
+}
+function opsDelayCertPaint(){
+ if(opsCertPendingPaint)setTimeout(opsPaintPendingCerts,0)
+}
+view.addEventListener('focusout',opsDelayCertPaint);
+view.addEventListener('toggle',e=>{if(e.target.matches?.('details:not([open])'))opsDelayCertPaint()},true);
+dlg.addEventListener('close',opsDelayCertPaint);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)opsDelayCertPaint()});
 async function pollActivePage(){
  if(!auth||sampling)return;
  if(Date.now()-lastActivity>30*60000){try{await api('logout')}catch{}login('闲置超时，请重新登录。');return}
@@ -3929,9 +4393,11 @@ async function pollActivePage(){
    state.certs=next;
    if(old.checked!==next.checked||JSON.stringify(old.items)!==JSON.stringify(next.items)||
       next.items.some(c=>[c.retry,c.expires,c.expires-14*86400].some(t=>t>old.asOf&&t<=next.asOf))){
-    if(page==='certs'&&$('#certRows')){$('#certHead').innerHTML=certificateHead(state);$('#certRows').innerHTML=certificateCards(state)}
-    else if(managedSite&&Object.hasOwn(state.sites,managedSite))view.innerHTML=managedSiteView(managedSite)
+    opsCertPendingPaint={serial:id,page,site:managedSite,overview:state}
    }
+   // An unchanged response after a blocked paint must still allow the queued
+   // repaint to use the latest state, not silently compare it away.
+   opsPaintPendingCerts()
   }catch(e){if(auth)toast(e.message)}
   finally{sampling=false}
   return

@@ -847,9 +847,9 @@ dialog.sshDesktopDialog #form{height:100%}
 
 .agentGrantChecks{display:grid;gap:8px;margin-block:12px;padding:10px;border:1px solid var(--line);border-radius:12px}.agentGrantChecks label{display:flex;align-items:center;gap:8px}.agentGrantChecks input[type=checkbox]{width:18px;height:18px;flex:none;margin:0}.agentGrantChecks small{color:var(--sub)}
 
-.opsDragon{display:block;width:37px;height:31px;object-fit:contain;flex:none;margin-right:1px;mix-blend-mode:multiply}
-@media(prefers-color-scheme:dark){.opsDragon{filter:invert(1) grayscale(1);mix-blend-mode:normal}}
-@media(prefers-reduced-motion:no-preference){.opsDragon{transition:transform .2s ease}.brand:hover .opsDragon{transform:translateX(2px)}}
+.opsWordmark{display:block;width:37px;height:31px;object-fit:contain;flex:none;margin-right:1px;mix-blend-mode:multiply}
+@media(prefers-color-scheme:dark){.opsWordmark{filter:invert(1) grayscale(1);mix-blend-mode:normal}}
+@media(prefers-reduced-motion:no-preference){.opsWordmark{transition:transform .2s ease}.brand:hover .opsWordmark{transform:translateX(2px)}}
 
 /* Host overview only: one compact preview, with independent utilization tones. */
 .loadPreview{display:grid;grid-template-columns:minmax(0,.83fr) repeat(2,minmax(0,1fr));gap:8px}
@@ -1607,3 +1607,65 @@ dialog.sshDesktopDialog #form{height:100%}
 /* Sidebar scrolls without a permanent operating-system track. */
 aside#side{scrollbar-width:none;-ms-overflow-style:none}
 aside#side::-webkit-scrollbar{display:none;width:0;height:0}
+
+/* Native form controls retain platform keyboard behavior and option semantics. */
+#panel .opsUnifiedField{min-width:0;gap:6px;font-weight:600;color:var(--ink)}
+#panel .opsUnifiedField select{display:block;min-width:0;width:100%;min-height:44px;border-radius:12px;border:1px solid var(--border,var(--line));padding:8px 12px;background:var(--bg);color:var(--ink);font:inherit}
+#panel .opsUnifiedField select:focus-visible,.ownerSiteManage .siteManageActions button:focus-visible,.filepanel .filecontext :is(.backSite,.versionbtn):focus-visible{outline:2px solid var(--accent,var(--blue));outline-offset:2px}
+#panel .opsUnifiedHint:empty{display:none}
+#panel .opsUnifiedHint{margin-block:7px 10px;padding:8px 11px;border-radius:10px;line-height:1.55;overflow-wrap:anywhere}
+.ownerSiteManage .siteManageActions{gap:8px;min-width:0}
+.ownerSiteManage .siteManageActions button,.filepanel .filecontext :is(.backSite,.versionbtn){min-height:44px;border-radius:12px;min-width:0}
+@media(max-width:600px){
+ .ownerSiteManage .siteManageActions button{flex:1 1 128px}
+ .filepanel .filecontext .ops101SiteMenu{max-height:min(300px,45dvh)}
+}
+
+/* Same factual status treatment in site details, file context and environment forms. */
+.opsUnifiedContext{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px;min-width:0}
+.opsUnifiedContext small{margin:0;color:var(--dim,var(--sub));line-height:1.4}
+.opsUnifiedState{display:inline-flex;max-width:100%;align-items:center;width:max-content;padding:3px 8px;border-radius:999px;color:var(--dim,var(--sub));background:color-mix(in srgb,currentColor 8%,transparent);font-size:12px;font-weight:600;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
+.opsUnifiedState[data-tone=active]{color:var(--accent,var(--blue))}
+.opsUnifiedState[data-tone=pending]{color:var(--warn,var(--warning,var(--ink)))}
+.filepanel .ops101SiteMenu{touch-action:pan-y;overscroll-behavior-y:contain}
+
+/* Verified catalog states in the site editor. */
+.opsUnifiedRuntimeReview{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;min-width:0}
+.opsUnifiedRuntimeReview[hidden]{display:none}
+.opsUnifiedRuntimeDetail{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;min-width:0;flex:1 1 16rem}
+.opsUnifiedRuntimeDetail small{margin:0;color:var(--dim,var(--sub));line-height:1.4;overflow-wrap:anywhere}
+.opsUnifiedRuntimeRefresh{flex:0 0 auto;max-width:100%;min-height:36px;white-space:normal}
+.opsUnifiedRuntimeRefresh[aria-disabled=true]{opacity:.6;cursor:default}
+
+/* A collapsed, informational owner surface; not a service switch. */
+.filepanel .ops110FileTransfer{margin:8px 0 12px;border:1px solid var(--border,var(--line));border-radius:12px;color:inherit}
+.filepanel .ops110FileTransfer>summary{cursor:pointer;min-height:44px;padding:10px 12px;box-sizing:border-box}
+.filepanel .ops110FileTransfer>summary small{margin-inline-start:6px;color:var(--dim,var(--sub));font-weight:normal}
+.filepanel .ops110FileTransfer>div{padding:0 12px 12px}
+.filepanel .ops110FileTransfer>div p{margin:0 0 8px;overflow-wrap:anywhere}
+.filepanel .ops110FileTransfer>div button{min-height:44px;max-width:100%}
+.filepanel .ops110FileTransfer :is(summary,button):focus-visible{outline:2px solid var(--accent,var(--blue));outline-offset:-2px}
+/* Search stays visible while a long file-site result list scrolls. */
+.filepanel .ops101SitePicker[open] .ops101SiteMenu{display:flex;flex-direction:column;overflow:hidden}
+.filepanel .ops101SiteMenuTitle,.filepanel .ops101SiteSearch{flex:none}
+.filepanel .ops101SiteSearch{display:flex;align-items:center;gap:7px;margin:1px 4px 5px;padding:0 8px;min-width:0;border:1px solid var(--border,var(--line));border-radius:10px;background:var(--bg);color:var(--dim,var(--sub));box-sizing:border-box}
+.filepanel .ops101SiteSearch>.glyph{width:16px;height:16px;flex:none}
+.filepanel .ops101SiteSearch>input[type=search]{display:block;min-width:0;width:100%;min-height:44px;margin:0;padding:3px 0;border:0;border-radius:0;background:transparent;color:var(--ink);font:inherit;font-size:16px;box-shadow:none;outline:none}
+.filepanel .ops101SiteSearch:focus-within{outline:2px solid var(--accent,var(--blue));outline-offset:-1px}
+.filepanel .ops101SiteResults{min-height:0;flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
+.filepanel .ops101SiteResults::-webkit-scrollbar{display:none}
+.filepanel .ops101SiteMenu :is(.ops101SiteOption,.ops101SiteEmpty)[hidden]{display:none}
+.filepanel .ops101SiteEmpty{margin:0;padding:13px 8px;color:var(--dim,var(--sub));font-size:13px;overflow-wrap:anywhere}
+@media(forced-colors:active){.filepanel .ops101SiteSearch:focus-within{outline-color:Highlight}}
+#form .actions .opsUploadStatus{display:block;font-variant-numeric:tabular-nums;line-height:1.45;overflow-wrap:anywhere}
+
+/* Read-only certificate evidence. No progress bar or synthetic switch. */
+.opsCertEvidence{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0 5px;text-align:start}
+.opsCertEvidence>div{min-width:0;padding:9px 10px;border-radius:10px;background:var(--soft,var(--bg,var(--canvas)));border:1px solid var(--border,var(--line))}
+.opsCertEvidence dt{font-size:12px;color:var(--dim,var(--sub));margin:0 0 4px}
+.opsCertEvidence dd{margin:0;min-width:0}
+.opsCertEvidence strong,.opsCertEvidence small{display:block;white-space:normal;word-break:normal;overflow-wrap:anywhere;line-height:1.5}
+.opsCertEvidence strong{font-size:13px;font-weight:620}
+.opsCertEvidence small{font-size:12px;color:var(--dim,var(--sub))}
+@media(max-width:680px){.opsCertEvidence{grid-template-columns:1fr;gap:5px}.opsCertEvidence>div{padding:7px 9px}}
+@media(forced-colors:active){.opsCertEvidence>div{border-color:ButtonText}}

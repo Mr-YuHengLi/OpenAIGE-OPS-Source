@@ -1,0 +1,7 @@
+# 更新记录 / Changelog
+
+## 1.1.0
+
+烛龙面板 1.1.0 Linux 原生版的公开源码，包含面板、站点与运行环境管理相关工作进程，以及配套的宿主端实现。源码版使用中性 OPS 字标。此版本不提供签名的一键安装包，也不提供受支持的原地升级。
+
+Native Linux source release for OpenAIGE OPS 1.1.0. It includes the panel, site and runtime workers and supporting host components. The published source uses a neutral OPS wordmark. It provides neither a signed one-command installer nor a supported in-place upgrade.

@@ -11,7 +11,7 @@
 <body>
 <section id="auth" hidden>
  <form id="login">
-  <div class="brand"><img class="opsDragon" src="/dragon-ops.png" alt="" width="37" height="31">Openaige <span>OPS</span></div>
+  <div class="brand"><img class="opsWordmark" src="/ops-wordmark.svg" alt="" width="37" height="31">Openaige <span>OPS</span></div>
   <h1>登录控制台</h1>
   <p id="prompt">使用管理账号登录。</p>
   <label>账号<input name="user" autocomplete="username" maxlength="64" required></label>
@@ -21,7 +21,7 @@
   <small id="notice" role="status"></small>
  </form>
  <form id="change" hidden>
-  <div class="brand"><img class="opsDragon" src="/dragon-ops.png" alt="" width="37" height="31">Openaige <span>OPS</span></div>
+  <div class="brand"><img class="opsWordmark" src="/ops-wordmark.svg" alt="" width="37" height="31">Openaige <span>OPS</span></div>
   <h1>首次登录，设置新密码</h1>
   <p>请使用至少 12 个字符，勿重复使用旧密码。保存后需重新登录。</p>
   <label>新密码<input name="password" autocomplete="new-password" type="password" required minlength="12" maxlength="1024"></label>
@@ -32,7 +32,7 @@
  </form>
 </section>
 <div id="shell" hidden>
- <header><button class="hamb" aria-label="导航" aria-controls="side" aria-expanded="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button><div class="brand"><img class="opsDragon" src="/dragon-ops.png" alt="" width="37" height="31">Openaige <span>OPS</span></div><button type="button" class="jump" data-act="jump" aria-label="快速查找"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>搜索网站或功能</span><kbd>Ctrl K</kbd></button><button id="exit">退出</button></header>
+ <header><button class="hamb" aria-label="导航" aria-controls="side" aria-expanded="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button><div class="brand"><img class="opsWordmark" src="/ops-wordmark.svg" alt="" width="37" height="31">Openaige <span>OPS</span></div><button type="button" class="jump" data-act="jump" aria-label="快速查找"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>搜索网站或功能</span><kbd>Ctrl K</kbd></button><button id="exit">退出</button></header>
  <div id="veil" hidden></div><aside id="side"><nav aria-label="全部功能"></nav><footer>ops.example.test<small id="panelRelease"></small><button type="button" id="mobileExit">退出登录</button></footer></aside>
  <main><section id="top"></section><section id="view"></section></main>
  <div id="dock" role="navigation" aria-label="常用功能"></div>

@@ -151,7 +151,7 @@ func (l *machineLink) read() (s linkState, err error) {
 func (l *machineLink) save(s linkState) error {
  if s.SSHOnly!=nil && !s.privateSSHState(l.slot){return errors.New("not a standalone SSH identity")}
 	dir := filepath.Dir(l.path)
-	tmp, err := os.CreateTemp(dir, ".zhulong-")
+	tmp, err := os.CreateTemp(dir, ".agent-link-")
 	if err != nil {
 		return err
 	}

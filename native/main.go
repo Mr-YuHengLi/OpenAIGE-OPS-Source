@@ -32,7 +32,7 @@ import (
 )
 
 // Set at release build time, never regenerated on service startup.
-var panelVersion = "1.0.1"
+var panelVersion = "1.1.0"
 
 var domain = "ops.example.test"
 
@@ -50,15 +50,27 @@ var handle = regexp.MustCompile("^[a-z][a-z0-9-]{0,31}$")
 var challenge = regexp.MustCompile("^/\\.well-known/acme-challenge/[A-Za-z0-9_-]{16,180}$")
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "init-owner" {
+		if err := initNativeOwner(os.Stdin); err != nil { log.Fatal(err) }
+		return
+	}
 	log.SetFlags(log.Ldate | log.Ltime | log.LUTC)
-	if len(os.Args) != 2 || os.Args[1] != "panel" {
+	if len(os.Args) != 2 || (os.Args[1] != "panel" && os.Args[1] != "sites-local") {
 		log.Fatal("panel only")
 	}
-	if host := os.Getenv("OPS_PANEL_HOST"); host != "" {
-		if !hostname.MatchString(host) || len(host) > 253 {
-			log.Fatal("invalid OPS_PANEL_HOST")
+	host := os.Getenv("OPS_PANEL_HOST")
+	if !hostname.MatchString(host) || len(host) > 244 {
+		log.Fatal("set a valid OPS_PANEL_HOST in this installation")
+	}
+	domain = host
+	if os.Args[1] == "sites-local" {
+		if os.Getuid() == 0 || os.Getuid() != os.Geteuid() {
+			log.Fatal("run the site gateway as the dedicated non-root service user")
 		}
-		domain = host
+		// Per-install owner-side HTTP witness. No public listener; no
+		// trusted proxy or interface pretense. Domain selection stays in gateway.
+		run("127.0.0.1:9080", &gateway{}, false, false)
+		return
 	}
 	if _, e := loadAccount(loginPath); e != nil {
 		log.Fatal("SSH account initialization required: ", e)
@@ -351,7 +363,7 @@ func (a *console) servePanel(w http.ResponseWriter, r *http.Request, webRoot, wo
 		a.serveBrowserSSH(w, r)
 		return
 	}
-	if (r.Method == "GET" || r.Method == "HEAD") && (r.URL.Path == "/" || r.URL.Path == "/ops.js" || r.URL.Path == "/ops.css" || r.URL.Path == "/xterm.js" || r.URL.Path == "/xterm.css" || r.URL.Path == "/xterm-fit.js" || r.URL.Path == "/dragon-ops.png") {
+	if (r.Method == "GET" || r.Method == "HEAD") && (r.URL.Path == "/" || r.URL.Path == "/ops.js" || r.URL.Path == "/ops.css" || r.URL.Path == "/xterm.js" || r.URL.Path == "/xterm.css" || r.URL.Path == "/xterm-fit.js" || r.URL.Path == "/ops-wordmark.svg") {
 		name := r.URL.Path
 		if name == "/" {
 			name = "/index.html"

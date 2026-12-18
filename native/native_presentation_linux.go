@@ -24,8 +24,8 @@ import (
  sshlease "openaige.dev/ops/sshlease"
 )
 
-const portalRelease = "openaige-console-v65-owner-pilot\n"
-const portalRoot = "/etc/openaige-native-v65-owner-pilot"
+const portalRelease = "openaige-ops-native-ui-v1\n"
+const portalRoot = "/etc/oa-ops-native-ui"
 
 type nativePortal struct {
 	account            *console

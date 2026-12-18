@@ -1,46 +1,16 @@
-# OpenAIGE OPS
+# 烛龙面板 · OpenAIGE OPS
 
-A lightweight, self-hosted server management panel with AI agent integration.
+[简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md)
 
-**v1.0.1 · First public source release**
+OpenAIGE OPS is a server management panel for sites, files, certificates, and services. This snapshot contains the **1.1.0 native Linux source**. It uses a neutral OPS wordmark instead of deployment artwork and is not byte-identical to private deployment packages.
 
-[简体中文](README.zh-CN.md) · [Release notes](RELEASE-NOTES.md) · [License](LICENSE)
+## Build the panel
 
-This release ships the portable implementation and the [native Linux panel](native/). The source builds without production secrets. The portable implementation can be evaluated locally; the native panel requires separate host services, owner setup and TLS. An official production installer and signed update channel are not included. Do not use this release to overwrite a running OPS installation.
+From the repository root, using Go 1.27.0 on Ubuntu 24.04 x86-64:
 
-## Interface previews
+    cd native
+    CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -o native-panel .
 
-Actual Chromium captures of the native UI, with demonstration data only.
+This builds the panel only. It does not provision host services or install the product. The native-runtime-source directory provides worker and installer implementation source for inspection. No signed installer, one-command install, or supported in-place upgrade from an existing deployment is provided by this source release. Keep existing deployments on their current version until a supported update path is available.
 
-| Desktop / 电脑端 | Mobile / 手机端 |
-| --- | --- |
-| [![Desktop overview](docs/previews/desktop-home.png)](docs/previews/desktop-home.png) | [![Mobile overview](docs/previews/mobile-home.png)](docs/previews/mobile-home.png) |
-
-[View the full preview sheet](docs/previews/OpenAIGE-OPS-v1.0.1-preview.jpg) · [Website and file manager screenshots / 网站与文件管理截图](docs/previews/)
-
-## Build from source
-
-With Go 1.25 or newer:
-
-```sh
-go test -mod=readonly ./...
-go build -mod=readonly -o ops ./cmd/ops
-go build -mod=readonly -o ops-agent ./cmd/ops-agent
-./ops --help
-```
-
-### Try the portable panel locally
-
-In Bash on an isolated Linux machine with Python 3 and its SQLite module, set a unique owner password at the prompt. Open the loopback address printed by OPS and sign in as `open`.
-
-```bash
-state_dir="$(mktemp -d)/state"
-read -r -s -p 'OPS owner password: ' ops_password; printf '\n'
-printf '%s\n' "$ops_password" | ./ops -state "$state_dir" -initialize -owner open
-unset ops_password
-./ops -state "$state_dir"
-```
-
-For the native build, see [Linux panel build instructions](native/README.md). Use an isolated environment. Do not expose the local evaluation instance to the public internet.
-
-Project source is available under the [PolyForm Noncommercial License 1.0.0](LICENSE). Commercial use outside the scope of that license requires separate permission. See [third-party notices](THIRD_PARTY_NOTICES.md).
+See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
