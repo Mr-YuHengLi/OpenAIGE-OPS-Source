@@ -75,16 +75,15 @@ func (p *nativePortal) ownerSSH(w http.ResponseWriter,r *http.Request){
   if view{reply(w,200,map[string]any{"ready":false,"state":"unavailable"});return}
   fail(w,503,"短租 SSH 未部署");return
  }
- if q.Operation=="grant"&&(q.Confirm!="授权短时终端"||q.Seconds<30||q.Seconds>300)||
-    q.Operation=="revoke"&&(q.Confirm!="收回短时终端"||q.Prior==""||q.Seconds!=0)||
-    q.Operation!="grant"&&q.Operation!="revoke"&&!view&&!approval{fail(w,400,"请确认授权动作和有效期");return}
+ if q.Operation=="revoke"&&(q.Confirm!="收回短时终端"||q.Prior==""||q.Seconds!=0)||
+    q.Operation!="revoke"&&!view&&!approval{fail(w,400,"请确认授权动作和有效期");return}
  link,e:=p.account.agents.activeHostLink(q.Slot)
  if e!=nil||link==nil||!link.mu.TryLock(){fail(w,409,"连接已变化，请刷新");return}
  state,e:=link.read();subject,bound:=sshSubject(q.Slot,state)
  if o,fresh:=p.cloudOwner(r);e!=nil||!bound||!fresh||o!=owner{
   link.mu.Unlock();fail(w,403,"所有者或配对身份失效");return
  }
- if (q.Operation=="grant"||approval)&&(q.PairID!=subject.ID||q.Fingerprint!=sumHex(subject.PairKey[:])){
+ if approval&&(q.PairID!=subject.ID||q.Fingerprint!=sumHex(subject.PairKey[:])){
   link.mu.Unlock();fail(w,409,"配对身份已变化，请重新打开权限窗口核对");return
  }
  if approval{
@@ -122,7 +121,6 @@ func (p *nativePortal) ownerSSH(w http.ResponseWriter,r *http.Request){
     "closed_verified":s.Closed,"closure_reason":s.Reason,"admission_claimed":s.AdmissionClaimed,"connected":nil})
   return
  }
- if !p.sshCurrent(a)&&q.Operation=="grant"{link.mu.Unlock();fail(w,503,"短租 SSH 监督器不可用");return}
  if q.Operation=="revoke"{
   try:=make([]*sshlease.Gate,0,len(oldBoots)+1)
   if a.gate!=nil {try=append(try,a.gate)}

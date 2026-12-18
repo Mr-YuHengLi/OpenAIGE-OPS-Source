@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -98,11 +100,26 @@ func savePassword(path, password string, first bool) error {
 	return d.Sync()
 }
 func (a *console) changePassword(id string, s session, body []byte) string {
-	var in struct{ Current, Password, Confirmation string }
-	if len(body) > 8192 || json.Unmarshal(body, &in) != nil || !same(in.Password, in.Confirmation) {
+	if len(body) > 8192 {
+		return "改密请求过大"
+	}
+	var in *struct {
+		Current      string
+		Password     *string
+		Confirmation *string
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if !utf8.Valid(body) || dec.Decode(&in) != nil || in == nil ||
+		in.Password == nil || in.Confirmation == nil || dec.Decode(new(any)) != io.EOF {
+		return "改密请求格式无效"
+	}
+	password := *in.Password
+	if password != *in.Confirmation {
 		return "两次新密码不一致"
 	}
-	if utf8.RuneCountInString(strings.TrimSpace(in.Password)) < 12 || len(in.Password) > 1024 {
+	// Check length without surrounding spaces; preserve the actual password unchanged.
+	if utf8.RuneCountInString(strings.TrimSpace(password)) < 12 || len(password) > 1024 {
 		return "请使用至少 12 个字符、最多 1024 字节的新密码"
 	}
 	u, e := loadAccount(a.path)
@@ -111,7 +128,7 @@ func (a *console) changePassword(id string, s session, body []byte) string {
 	}
 	a.mu.Unlock()
 	verified := s.first || u.matches(in.Current)
-	reused := verified && u.matches(in.Password)
+	reused := verified && u.matches(password)
 	a.mu.Lock()
 	live, ok := a.sessions[id]
 	current, err := loadAccount(a.path)
@@ -133,7 +150,7 @@ func (a *console) changePassword(id string, s session, body []byte) string {
 	if reused {
 		return "新密码与原密码相同"
 	}
-	if e = savePassword(a.path, in.Password, false); e != nil {
+	if e = savePassword(a.path, password, false); e != nil {
 		return "密码状态写入失败，请通过 SSH 检查"
 	}
 	clear(a.sessions)

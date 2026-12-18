@@ -1,7 +1,7 @@
 """Openaige OPS: serialized, copy-on-write changes. No shell or user-provided paths outside a release."""
 import base64, binascii, contextlib, datetime, fcntl, hashlib, http.client, io, json
 import os, re, secrets, shutil, socket, sqlite3, stat, subprocess, sys, tarfile
-import tempfile, time, traceback, zipfile, zlib
+import tempfile, time, zipfile, zlib
 from pathlib import Path
 from contextvars import ContextVar
 
@@ -2530,7 +2530,7 @@ if __name__=='__main__':
         elif isinstance(e,(TypeError,ValueError,KeyError,AttributeError,FileNotFoundError)): msg='对象不存在或参数无效，请刷新'
         else:
             msg='操作异常，已保留可回滚版本'
-            traceback.print_exc(file=sys.stderr)
+            print('unexpected API worker failure',file=sys.stderr,flush=True)
         if len(sys.argv)>2 and sys.argv[2] not in READS and sys.argv[2] not in ('blockput','blockcheck'):
             with contextlib.suppress(Exception): event('操作失败',sys.argv[2],'SQL 操作失败' if isinstance(e,sqlite3.Error) else msg)
         sys.stdout.buffer.write(pack({'error':msg}))

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -24,12 +27,26 @@ type terminalConfig struct {
 	Port                         uint16
 	User, KeyFile, HostPublicKey string
 }
+
+const (
+	browserSSHProtocol       = "oa-terminal-v2"
+	browserSSHTicketTTL      = 20 * time.Second
+	browserSSHTicketCapacity = 64
+)
+
+type browserSSHTicket struct {
+	digest [sha256.Size]byte
+	csrf   string
+	until  time.Time
+}
+
 type browserSSH struct {
 	config  *ssh.ClientConfig
 	address string
 	slots   chan struct{}
 	mu      sync.Mutex
 	owners  map[string]bool
+	tickets map[string]browserSSHTicket
 }
 
 func loadBrowserSSH() (*browserSSH, error) {
@@ -83,13 +100,19 @@ func (b *browserSSH) connect(ctx context.Context) (*ssh.Client, error) {
 		return nil, e
 	}
 	context.AfterFunc(ctx, func() { _ = conn.Close() })
-	conn.SetDeadline(time.Now().Add(8 * time.Second))
+	if e = conn.SetDeadline(time.Now().Add(8 * time.Second)); e != nil {
+		conn.Close()
+		return nil, e
+	}
 	c, ch, req, e := ssh.NewClientConn(conn, b.address, b.config)
 	if e != nil {
 		conn.Close()
 		return nil, e
 	}
-	conn.SetDeadline(time.Time{})
+	if e = conn.SetDeadline(time.Time{}); e != nil {
+		conn.Close()
+		return nil, e
+	}
 	return ssh.NewClient(c, ch, req), nil
 }
 func (a *console) validTerminalOwner(id, csrf string) bool {
@@ -112,25 +135,95 @@ func (a *console) terminalOwnerActivity(id, csrf string, touch bool) bool {
 	}
 	return true
 }
+func (b *browserSSH) issueTicket(owner, csrf string, now time.Time) (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.tickets == nil {
+		b.tickets = make(map[string]browserSSHTicket)
+	}
+	for id, entry := range b.tickets {
+		if !now.Before(entry.until) {
+			delete(b.tickets, id)
+		}
+	}
+	if _, exists := b.tickets[owner]; !exists && len(b.tickets) >= browserSSHTicketCapacity {
+		return "", false
+	}
+	ticket := newToken()
+	b.tickets[owner] = browserSSHTicket{digest: sha256.Sum256([]byte(ticket)), csrf: csrf, until: now.Add(browserSSHTicketTTL)}
+	return ticket, true
+}
+
+func (b *browserSSH) consumeTicket(owner, ticket string, now time.Time) (string, bool) {
+	if len(ticket) != 64 {
+		return "", false
+	}
+	digest := sha256.Sum256([]byte(ticket))
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	entry, ok := b.tickets[owner]
+	if !ok {
+		return "", false
+	}
+	if !now.Before(entry.until) {
+		delete(b.tickets, owner)
+		return "", false
+	}
+	if subtle.ConstantTimeCompare(entry.digest[:], digest[:]) != 1 {
+		return "", false
+	}
+	delete(b.tickets, owner)
+	return entry.csrf, true
+}
+
 func (a *console) serveBrowserSSH(w http.ResponseWriter, r *http.Request) {
 	b := a.browserTerminal
 	if b == nil {
 		http.NotFound(w, r)
 		return
 	}
-	if r.Method != "GET" || r.Header.Get("Origin") != "https://"+r.Host || r.Header.Get("Sec-Fetch-Site") == "cross-site" || !direct(r) {
+	if (r.Method != http.MethodPost && r.Method != http.MethodGet) || r.Header.Get("Origin") != "https://"+r.Host || r.Header.Get("Sec-Fetch-Site") == "cross-site" || !direct(r) {
 		fail(w, 403, "SSH terminal origin rejected")
 		return
 	}
-	parts := strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",")
 	c, e := r.Cookie(cookie)
-	if e != nil || len(parts) != 2 || strings.TrimSpace(parts[0]) != "oa-terminal-v1" {
+	if e != nil {
 		fail(w, 403, "SSH terminal session required")
 		return
 	}
-	token := strings.TrimSpace(parts[1])
-	csrf, ok := strings.CutPrefix(token, "csrf.")
-	if !ok || len(csrf) != 64 || !a.validTerminalOwner(c.Value, csrf) {
+	if r.Method == http.MethodPost {
+		csrf := r.Header.Get("X-Ops-CSRF")
+		if r.ContentLength != 0 || len(r.Header.Values("X-Ops-CSRF")) != 1 || len(csrf) != 64 || !a.validTerminalOwner(c.Value, csrf) {
+			fail(w, 403, "SSH terminal session rejected")
+			return
+		}
+		ticket, ok := b.issueTicket(c.Value, csrf, time.Now())
+		if !ok {
+			fail(w, 429, "SSH terminal ticket capacity reached")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		reply(w, 200, struct {
+			Ticket string `json:"ticket"`
+		}{ticket})
+		return
+	}
+	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		fail(w, 403, "SSH terminal upgrade required")
+		return
+	}
+	parts := strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",")
+	if len(r.Header.Values("Sec-WebSocket-Protocol")) != 1 || len(parts) != 2 || strings.TrimSpace(parts[0]) != browserSSHProtocol {
+		fail(w, 403, "SSH terminal protocol rejected")
+		return
+	}
+	ticket, ok := strings.CutPrefix(strings.TrimSpace(parts[1]), "ticket.")
+	if !ok {
+		fail(w, 403, "SSH terminal ticket required")
+		return
+	}
+	csrf, ok := b.consumeTicket(c.Value, ticket, time.Now())
+	if !ok || !a.validTerminalOwner(c.Value, csrf) {
 		fail(w, 403, "SSH terminal session rejected")
 		return
 	}
@@ -150,9 +243,21 @@ func (a *console) serveBrowserSSH(w http.ResponseWriter, r *http.Request) {
 	b.owners[c.Value] = true
 	b.mu.Unlock()
 	defer func() { b.mu.Lock(); delete(b.owners, c.Value); <-b.slots; b.mu.Unlock() }()
+	audit := newToken()[:16]
+	auditEvent := func(event, reason string) {
+		// Only internal fixed reason codes. Never include protocol headers,
+		// account credentials, terminal content, or raw library errors.
+		log.Printf("browser_ssh event=%s session=%s reason=%s", event, audit, reason)
+	}
+	if !a.validTerminalOwner(c.Value, csrf) {
+		auditEvent("rejected", "session_ended")
+		fail(w, 403, "SSH terminal session rejected")
+		return
+	}
 
-	ws, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"oa-terminal-v1"}, CompressionMode: websocket.CompressionDisabled})
+	ws, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{browserSSHProtocol}, CompressionMode: websocket.CompressionDisabled})
 	if e != nil {
+		auditEvent("rejected", "upgrade_failed")
 		return
 	}
 	defer ws.CloseNow()
@@ -161,6 +266,7 @@ func (a *console) serveBrowserSSH(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	client, e := b.connect(ctx)
 	if e != nil {
+		auditEvent("rejected", "ssh_connect_failed")
 		ws.Close(websocket.StatusInternalError, "SSH authentication or host check failed")
 		return
 	}
@@ -169,35 +275,63 @@ func (a *console) serveBrowserSSH(w http.ResponseWriter, r *http.Request) {
 	defer startup.Stop()
 	s, e := client.NewSession()
 	if e != nil {
+		auditEvent("rejected", "ssh_session_failed")
 		ws.Close(websocket.StatusInternalError, "SSH session unavailable")
 		return
 	}
 	defer s.Close()
 	stdin, e := s.StdinPipe()
 	if e != nil {
+		auditEvent("rejected", "ssh_stdin_failed")
+		ws.Close(websocket.StatusInternalError, "SSH session unavailable")
 		return
 	}
 	s.Stdout = terminalWriter{ctx, ws}
 	s.Stderr = s.Stdout
-	if !a.validTerminalOwner(c.Value, csrf) || s.RequestPty("xterm-256color", 24, 80, ssh.TerminalModes{ssh.ECHO: 1, ssh.ICANON: 1, ssh.ISIG: 1}) != nil || s.Shell() != nil {
-		ws.Close(websocket.StatusPolicyViolation, "SSH shell unavailable")
+	if !a.validTerminalOwner(c.Value, csrf) {
+		auditEvent("rejected", "session_ended")
+		ws.Close(websocket.StatusPolicyViolation, "SSH session revoked")
+		return
+	}
+	if s.RequestPty("xterm-256color", 24, 80, ssh.TerminalModes{ssh.ECHO: 1, ssh.ICANON: 1, ssh.ISIG: 1}) != nil || s.Shell() != nil {
+		auditEvent("rejected", "ssh_shell_failed")
+		ws.Close(websocket.StatusInternalError, "SSH shell unavailable")
 		return
 	}
 	if !startup.Stop() {
+		auditEvent("rejected", "startup_timeout")
 		return
 	}
-	audit := newToken()[:16]
-	log.Printf("browser_ssh opened session=%s account=%s", audit, b.config.User)
-	defer log.Printf("browser_ssh closed session=%s", audit)
+	auditEvent("opened", "ssh_ready")
+	var endOnce sync.Once
+	var inputEvents, resizeEvents atomic.Uint64
+	finish := func(reason string) {
+		endOnce.Do(func() {
+			log.Printf("browser_ssh event=closed session=%s reason=%s input_events=%d resize_events=%d",
+				audit, reason, inputEvents.Load(), resizeEvents.Load())
+			cancel()
+		})
+	}
+	defer finish("request_ended")
 	activity := make(chan struct{}, 1)
 	go func() {
-		defer cancel()
 		for {
 			typ, data, e := ws.Read(ctx)
 			if e != nil {
+				reason := "client_io_failed"
+				switch {
+				case errors.Is(ctx.Err(), context.DeadlineExceeded):
+					reason = "session_timeout"
+				case ctx.Err() != nil:
+					reason = "request_ended"
+				case websocket.CloseStatus(e) == websocket.StatusNormalClosure || websocket.CloseStatus(e) == websocket.StatusGoingAway:
+					reason = "client_closed"
+				}
+				finish(reason)
 				return
 			}
 			if !a.validTerminalOwner(c.Value, csrf) {
+				finish("session_ended")
 				return
 			}
 			if typ == websocket.MessageBinary {
@@ -205,9 +339,12 @@ func (a *console) serveBrowserSSH(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				if n, e := stdin.Write(data); e != nil || n != len(data) {
+					finish("ssh_stdin_failed")
 					return
 				}
+				inputEvents.Add(1)
 				if !a.terminalOwnerActivity(c.Value, csrf, true) {
+					finish("session_ended")
 					return
 				}
 				select {
@@ -217,26 +354,52 @@ func (a *console) serveBrowserSSH(w http.ResponseWriter, r *http.Request) {
 			} else {
 				var resize struct{ Cols, Rows int }
 				if len(data) > 100 || json.Unmarshal(data, &resize) != nil || resize.Cols < 20 || resize.Cols > 400 || resize.Rows < 5 || resize.Rows > 150 {
+					finish("invalid_resize")
 					return
 				}
 				if s.WindowChange(resize.Rows, resize.Cols) != nil {
+					finish("ssh_resize_failed")
 					return
 				}
+				resizeEvents.Add(1)
 			}
 		}
 	}()
-	go func() { _ = s.Wait(); cancel() }()
+	go func() {
+		e := s.Wait()
+		var exit *ssh.ExitError
+		switch {
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			finish("session_timeout")
+		case ctx.Err() != nil:
+			finish("request_ended")
+		case e == nil:
+			finish("ssh_exited")
+		case errors.As(e, &exit):
+			finish("ssh_exit_nonzero")
+		default:
+			finish("ssh_wait_failed")
+		}
+	}()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	last := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				finish("session_timeout")
+			}
 			return
 		case <-activity:
 			last = time.Now()
 		case <-ticker.C:
-			if !a.validTerminalOwner(c.Value, csrf) || time.Since(last) > 3*time.Minute {
+			if !a.validTerminalOwner(c.Value, csrf) {
+				finish("session_ended")
+				return
+			}
+			if time.Since(last) > 3*time.Minute {
+				finish("idle_timeout")
 				return
 			}
 		}

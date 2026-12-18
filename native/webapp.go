@@ -70,6 +70,7 @@ func (w *measured) Write(b []byte) (int, error) {
 }
 
 var recent = make(chan requestLog, 256)
+var siteAccessLogWriteFailure boundedIOEvent
 
 func (w *measured) record(r *http.Request, host string, begin time.Time) {
 	code := w.code
@@ -107,8 +108,11 @@ func storeRequests(dir string) {
 		if err != nil {
 			continue
 		}
-		_ = json.NewEncoder(f).Encode(e)
-		f.Close()
+		writeErr := json.NewEncoder(f).Encode(e)
+		closeErr := f.Close()
+		if writeErr != nil || closeErr != nil {
+			siteAccessLogWriteFailure.report("site_access_log_write")
+		}
 	}
 }
 

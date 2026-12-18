@@ -1290,9 +1290,24 @@ async function requestPTY(){
   },'已确认，连接');
  dlg.addEventListener('close',()=>{if(!connected&&auth)api('ttycancel',{reference}).catch(()=>{})},{once:true})
 }
-function openBrowserSSH(replacing=null,previousOutput=''){ 
- if(!auth||!session.browserSSH||(dlg.open&&(!replacing||replacing!==$('#browserSshSurface'))))return;
+let browserSSHStarting=false;
+async function openBrowserSSH(replacing=null,previousOutput='',finishPrevious=null){
+ const live=()=>auth&&session.browserSSH&&(replacing?dlg.open&&replacing===$('#browserSshSurface'):!dlg.open);
+ if(browserSSHStarting||!live())return;
  if(!window.Terminal||!window.FitAddon)throw Error('终端组件未加载');
+ const openingCsrf=session.csrf, openingView=serial;
+ browserSSHStarting=true;
+ let ticket;
+ try{
+  const response=await fetch('/terminal/socket',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
+   headers:{'X-Ops-CSRF':openingCsrf},signal:AbortSignal.timeout(8000)});
+  if(!response.ok)throw Error();
+  ticket=(await response.json())?.ticket;
+  if(!/^[a-f0-9]{64}$/.test(ticket))throw Error();
+ }catch{throw Error('未能申请终端连接，请刷新页面后重试')}
+ finally{browserSSHStarting=false}
+ if(!live()||session.csrf!==openingCsrf||serial!==openingView)return;
+ if(finishPrevious)finishPrevious();
  const mobile=matchMedia('(max-width: 680px), (pointer: coarse) and (max-width: 1024px)').matches;
  const terminal=new Terminal({cursorBlink:false,scrollback:1500,theme:{background:'#17191e',foreground:'#f2f3f5'},fontSize:mobile?16:15,disableStdin:true});
  const fit=new FitAddon.FitAddon();
@@ -1309,7 +1324,7 @@ function openBrowserSSH(replacing=null,previousOutput=''){
  const input=$('#sshCommand'),sendButton=$('#sshSend'),close=$('#sshMobileClose'),more=$('#sshMore'),interrupt=$('#sshInterrupt');
  $('#cancel').textContent='断开';
  terminal.open(screen);
- const conn=new WebSocket('wss://'+location.host+'/terminal/socket',['oa-terminal-v1','csrf.'+session.csrf]);
+ const conn=new WebSocket('wss://'+location.host+'/terminal/socket',['oa-terminal-v2','ticket.'+ticket]);
  conn.binaryType='arraybuffer';
  const encode=new TextEncoder();
  const viewport=window.visualViewport;
@@ -1360,7 +1375,11 @@ function openBrowserSSH(replacing=null,previousOutput=''){
    const normal=capture(terminal.buffer.normal);
    const archived=terminal.buffer.active.type==='alternate'?
     [normal,capture(terminal.buffer.active)].filter(Boolean).join('\r\n\r\n'):normal;
-   dlg.removeEventListener('close',cleanup);cleanup();openBrowserSSH(screen,archived)
+   openBrowserSSH(screen,archived,()=>{
+    dlg.removeEventListener('close',cleanup);cleanup()
+   }).catch(()=>{
+    if(alive&&screen.isConnected){reconnect.disabled=false;status.textContent='未能重连，请重试'}
+   })
   })
  };
  if(close)close.onclick=()=>dlg.close();

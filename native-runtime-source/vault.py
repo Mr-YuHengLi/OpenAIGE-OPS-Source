@@ -1,5 +1,5 @@
 """Independent cold copies. No write access to the snapshot source."""
-import errno, fcntl, hashlib, json, os, re, shutil, sys, tempfile, time
+import errno, fcntl, hashlib, json, os, re, shutil, stat, sys, tempfile, time
 from pathlib import Path
 
 base=Path('/var/lib/oa-vault')
@@ -10,9 +10,23 @@ def sync(path):
     try:os.fsync(fd)
     finally:os.close(fd)
 
+def open_regular(path):
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):raise RuntimeError('archive unavailable')
+        return os.fdopen(fd,'rb')
+    except BaseException:
+        os.close(fd)
+        raise
+
+def read_small(path,limit,problem):
+    with open_regular(path) as stream:
+        data=stream.read(limit+1)
+    if len(data)>limit:raise RuntimeError(problem)
+    return data
+
 def digest(p):
-    if p.is_symlink() or not p.is_file():raise RuntimeError('archive unavailable')
-    with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+    with open_regular(p) as f:return hashlib.file_digest(f,'sha256').hexdigest()
 
 def checksum(name,sha):
     return (sha+'  '+name.name+'\n').encode('ascii')
@@ -23,7 +37,7 @@ def publish(path,source,sha=None):
         try:
             if sha is None:f.write(source)
             else:
-                with source.open('rb') as srcfile:shutil.copyfileobj(srcfile,f)
+                with open_regular(source) as srcfile:shutil.copyfileobj(srcfile,f)
             f.flush()
             os.fsync(f.fileno())
             if sha and digest(tmp)!=sha:raise RuntimeError('source changed during copy')
@@ -41,9 +55,7 @@ def retirement_paths():
         check=marker.with_suffix('.sha256')
         if not re.fullmatch(ARCHIVE_NAME,archive.name) or check.exists() or check.is_symlink():
             raise RuntimeError('conflicting cold retirement; retention paused')
-        if marker.is_symlink() or not marker.is_file() or marker.stat().st_size>256:
-            raise RuntimeError('invalid cold retirement marker; retention paused')
-        record=marker.read_bytes()
+        record=read_small(marker,256,'invalid cold retirement marker; retention paused')
         if not re.fullmatch(rb'[a-f0-9]{64}  '+re.escape(archive.name.encode('ascii'))+rb'\n',record):
             raise RuntimeError('invalid cold retirement checksum; retention paused')
         pending.append((archive,marker,record))
@@ -94,7 +106,7 @@ def verify():
     copies=[]
     for f in cold_paths():
         check=f.with_suffix('.sha256')
-        if check.is_symlink() or not check.is_file() or check.stat().st_size>256 or check.read_bytes()!=checksum(f,digest(f)):
+        if read_small(check,256,'invalid cold archive checksum; retention paused')!=checksum(f,digest(f)):
             raise RuntimeError('archive checksum mismatch; retention paused: '+f.name)
         copies.append(f)
     if not copies:raise RuntimeError('no cold copies')
@@ -106,8 +118,7 @@ def update():
                key=lambda p:p.lstat().st_mtime_ns,default=None)
     if latest is None or latest.is_symlink() or not latest.is_file():raise RuntimeError('no safe snapshot to archive')
     side=latest.with_suffix('.json')
-    if side.is_symlink() or not side.is_file() or side.stat().st_size>=4096:raise RuntimeError('invalid snapshot metadata')
-    meta=json.loads(side.read_bytes())
+    meta=json.loads(read_small(side,4095,'invalid snapshot metadata'))
     size=latest.stat().st_size
     if not 0<=time.time()-latest.stat().st_mtime<=26*3600:raise RuntimeError('snapshot stale or future dated')
     if not size or meta.get('id')!=latest.name or meta.get('size')!=size:raise RuntimeError('snapshot metadata mismatch')

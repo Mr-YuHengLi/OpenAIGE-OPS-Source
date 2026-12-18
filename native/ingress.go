@@ -32,7 +32,11 @@ func listenPublic(s *http.Server) {
 		log.Print("unexpected or untrusted systemd listener")
 		return
 	}
-	front := &http.Server{Handler: s.Handler, TLSConfig: s.TLSConfig.Clone(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 100 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384,
+	handler := s.Handler
+	if os.Getenv("OPS_MANAGEMENT_HSTS") == "1" {
+		handler = managementHSTS(handler, domain)
+	}
+	front := &http.Server{Handler: handler, TLSConfig: s.TLSConfig.Clone(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 100 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384,
 		BaseContext: func(_ net.Listener) context.Context {
 			return context.WithValue(context.Background(), directKey{}, true)
 		}}

@@ -1,5 +1,17 @@
 # 更新记录 / Changelog
 
+## 1.1.2 · 安全维护 / Security maintenance
+
+- 更新 Go 与 SSH 等依赖；加固配对 Socket、公钥验签、改密请求、备份文件读取和日志处理。
+- 网页 SSH 使用一次性连接票据，增加不含终端内容的会话审计。旧页面须刷新再打开终端。
+- 为健康告警查询保留并发槽；反代配置缓存失效时停止转发。HSTS 仅支持经验证的直连管理域名，默认关闭。
+- Updated Go and SSH dependencies; hardened pairing sockets, signature input checks, password changes, backup file reads, and logging.
+- Browser SSH uses one-time connection tickets and session audit metadata without terminal contents. Refresh existing tabs before reopening the terminal.
+- Reserved worker capacity for health alerts; invalid upstream configuration stops forwarding. HSTS is an opt-in for the verified direct management hostname only.
+
+本次仅发布源码，不提供安装包或面向既有部署的通用原地升级。
+Source only. No installer or general in-place upgrade is provided.
+
 ## 1.1.1 · 源码更新 / Source update
 
 - 加强上传与改密的会话保护、站点配置确认及证书凭据文件权限，改进后台操作结果和云防火墙状态的处理。

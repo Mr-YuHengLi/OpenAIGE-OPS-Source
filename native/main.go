@@ -32,7 +32,7 @@ import (
 )
 
 // Set at release build time, never regenerated on service startup.
-var panelVersion = "1.1.1"
+var panelVersion = "1.1.2"
 
 var domain = "ops.example.test"
 
@@ -51,7 +51,9 @@ var challenge = regexp.MustCompile("^/\\.well-known/acme-challenge/[A-Za-z0-9_-]
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "init-owner" {
-		if err := initNativeOwner(os.Stdin); err != nil { log.Fatal(err) }
+		if err := initNativeOwner(os.Stdin); err != nil {
+			log.Fatal(err)
+		}
 		return
 	}
 	log.SetFlags(log.Ldate | log.Ltime | log.LUTC)
@@ -75,7 +77,7 @@ func main() {
 	if _, e := loadAccount(loginPath); e != nil {
 		log.Fatal("SSH account initialization required: ", e)
 	}
-	a := &console{link: &machineLink{path: "/var/lib/oa-ops/data/agent-link.json"}, path: loginPath, sessions: map[string]session{}, slots: make(chan struct{}, 3)}
+	a := &console{link: &machineLink{path: "/var/lib/oa-ops/data/agent-link.json"}, path: loginPath, sessions: map[string]session{}, slots: make(chan struct{}, 2), alertSlots: make(chan struct{}, 1)}
 	a.staticOwner = staticControls(filepath.Dir(a.link.path))
 	a.agents = &agentRegistry{dir: filepath.Dir(a.link.path), host: domain, dot: a.link}
 	if tty, e := loadBrowserSSH(); e != nil {
@@ -192,15 +194,12 @@ type console struct {
 	deadline, block  time.Time
 	failures         int
 	slots            chan struct{}
+	alertSlots       chan struct{} // Reserved for alerthead, which does not take the worker business lock.
 }
 
 func (a *console) pairing() {
-	os.Remove(sock)
-	l, e := net.Listen("unix", sock)
+	l, e := listenPairingSocket(sock)
 	if e != nil {
-		log.Fatal(e)
-	}
-	if e = os.Chmod(sock, 0600); e != nil {
 		log.Fatal(e)
 	}
 	for {
@@ -232,10 +231,41 @@ func (a *console) pairing() {
 		log.Print("SSH pairing requested")
 	}
 }
+
+var workerFailureNotice struct {
+	sync.Mutex
+	next  time.Time
+	count uint64
+}
+
+func logWorkerFailure(reason string, exitCode int) {
+	now := time.Now()
+	workerFailureNotice.Lock()
+	workerFailureNotice.count++
+	if now.Before(workerFailureNotice.next) {
+		workerFailureNotice.Unlock()
+		return
+	}
+	count := workerFailureNotice.count
+	workerFailureNotice.count = 0
+	workerFailureNotice.next = now.Add(time.Minute)
+	workerFailureNotice.Unlock()
+	log.Printf("panel_worker_failure reason=%s exit_code=%d failures_since_last_notice=%d", reason, exitCode, count)
+}
+
 func reply(w http.ResponseWriter, status int, x any) {
+	body, err := json.Marshal(x)
+	if err != nil {
+		responseEncodeFailure.report("panel_json_encode")
+		status = http.StatusInternalServerError
+		body = []byte(`{"error":"操作未完成"}`)
+	}
+	body = append(body, '\n')
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(x)
+	if n, err := w.Write(body); err != nil || n != len(body) {
+		responseWriteFailure.report("panel_json_write")
+	}
 }
 func fail(w http.ResponseWriter, status int, msg string) {
 	reply(w, status, map[string]string{"error": msg})
@@ -544,19 +574,35 @@ func (a *console) servePanel(w http.ResponseWriter, r *http.Request, webRoot, wo
 		return
 	}
 	if !large && !part {
-		if !a.claim(w) {
+		lane := a.workerLane(op)
+		if !claimWorker(w, lane) {
 			return
 		}
-		defer func() { <-a.slots }()
+		defer func() { <-lane }()
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 75*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-B", worker, "api", op)
 	cmd.Stdin = bytes.NewReader(data)
-	cmd.Stderr = os.Stderr
-	out, e := cmd.Output()
+	// Run with unset Stderr so the child writes there to the null device.
+	// Cmd.Output would capture stderr for failed children when it is unset.
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	e = cmd.Run()
+	out := stdout.Bytes()
 	if e != nil || !json.Valid(out) {
-		log.Printf("worker failed: %s %v", op, e)
+		reason := "invalid_output"
+		if e != nil {
+			reason = "process_error"
+			if ctx.Err() != nil {
+				reason = "context_done"
+			}
+		}
+		exitCode := -1
+		if cmd.ProcessState != nil {
+			exitCode = cmd.ProcessState.ExitCode()
+		}
+		logWorkerFailure(reason, exitCode)
 		fail(w, 500, "操作未完成，请刷新确认状态并查阅服务日志")
 		return
 	}
@@ -571,9 +617,18 @@ func (a *console) servePanel(w http.ResponseWriter, r *http.Request, webRoot, wo
 	w.WriteHeader(status)
 	w.Write(out)
 }
-func (a *console) claim(w http.ResponseWriter) bool {
+func (a *console) workerLane(op string) chan struct{} {
+	if op == "alerthead" {
+		return a.alertSlots
+	}
+	return a.slots
+}
+
+func (a *console) claim(w http.ResponseWriter) bool { return claimWorker(w, a.slots) }
+
+func claimWorker(w http.ResponseWriter, lane chan struct{}) bool {
 	select {
-	case a.slots <- struct{}{}:
+	case lane <- struct{}{}:
 		return true
 	default:
 		fail(w, 503, "正在执行其他操作，请稍后重试")
@@ -588,9 +643,10 @@ type route struct {
 }
 type table struct{ Sites map[string]route }
 type gateway struct {
-	mu     sync.Mutex
-	last   os.FileInfo
-	routes map[string]route
+	mu        sync.Mutex
+	last      os.FileInfo
+	routes    map[string]route
+	upstreams upstreamConfigCache
 }
 
 func (g *gateway) lookup(host string) (route, bool) {
@@ -677,12 +733,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if v.Upstream != "" {
-		var upstreams map[string]int
-		data, err := os.ReadFile("/etc/oa-ops/upstreams.json")
-		port := 0
-		if err == nil && handle.MatchString(v.Upstream) && json.Unmarshal(data, &upstreams) == nil {
-			port = upstreams[v.Upstream]
-		}
+		port := g.upstreams.port("/etc/oa-ops/upstreams.json", v.Upstream)
 		if port < 10000 || port > 59999 {
 			http.Error(w, "Upstream unavailable", 503)
 			return

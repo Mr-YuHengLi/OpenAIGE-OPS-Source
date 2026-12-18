@@ -25,6 +25,7 @@ type fileTicket struct {
 
 var uploadLanes = make(chan struct{}, 2)
 var fileLanes = make(chan struct{}, 2)
+var downloadDeadlineFailure boundedIOEvent
 
 // The worker has checked the active release and the path. Bind the immutable
 // file to this browser's session, not to a bearer URL or client-supplied path.
@@ -33,7 +34,6 @@ func (a *console) prepareDownload(w http.ResponseWriter, r *http.Request, out []
 	maximum := int64(256 << 20)
 	if r.URL.Path == "/api/sealbackup" {
 		maximum = 1025 << 20
-
 	}
 	c, err := r.Cookie(cookie)
 	if err != nil || json.Unmarshal(out, &t) != nil || !revision.MatchString(t.Release) || !filepath.IsLocal(t.Path) || path.Clean(t.Path) != t.Path || strings.Contains(t.Path, "\\") || t.Size < 0 || (r.URL.Path != "/api/dbticket" && t.Size > maximum) {
@@ -161,15 +161,24 @@ func (a *console) downloadFile(w http.ResponseWriter, r *http.Request, base stri
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": t.Filename}))
-	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-	if t.Size > 48<<20 {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(15 * time.Minute))
-	}
-	http.ServeContent(w, r, "", time.Time{}, fileStream{file, func() bool {
+	active := func() bool {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		return a.validDownload(t, time.Now())
-	}})
+	}
+	if !active() {
+		http.NotFound(w, r)
+		return
+	}
+	if t.Size > 48<<20 {
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(15 * time.Minute)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			downloadDeadlineFailure.report("panel_download_deadline")
+			fail(w, http.StatusServiceUnavailable, "下载暂不可用，请稍后重试")
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": t.Filename}))
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	http.ServeContent(w, r, "", time.Time{}, fileStream{file, active})
 }
