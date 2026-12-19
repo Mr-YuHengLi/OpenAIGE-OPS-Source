@@ -728,7 +728,7 @@ def switch_files(s,site,q,mode):
     site.update(runtime=mode,size=tree_check(dst))
     syncdir(dst)
 
-def edit_site(s,q):
+def edit_site(s,q,*,source='owner'):
     key=valid(q['name'])
     old=s['sites'].get(key)
     first_publish=old is None
@@ -786,6 +786,16 @@ def edit_site(s,q):
     if q['enabled'] and not proxy and mode!='static':
         require(old['size'] and (REL/old['release']/ENTRY[mode]).is_file(),'启用前请发布包含 '+ENTRY[mode]+' 的应用包，或取消启用稍后发布')
     if not proxy:node80_write(old,nodeVersion)
+    previous_names=set(old.get('domains',[]))
+    enrollments={d:token for d,token in deployment.site_grants(old).items() if d in domains}
+    if source=='owner':
+        policy=deployment.issuance()
+        if policy.auto_sites:
+            for d in domains:
+                if d not in previous_names and d not in policy.domains and not deployment.private_name(d):
+                    enrollments[d]=uid()
+    if enrollments:old['autoTLS']=enrollments
+    else:old.pop('autoTLS',None)
     old.update(domains=domains,upstream=proxy,enabled=q['enabled'],changed=now(),health=health)
 
 def sqlite_header(p):
@@ -985,6 +995,7 @@ def check_state(s,*,releases=None,databases=None,prior=None):
     require(isinstance(s,dict) and all(isinstance(s[k],dict) for k in ('sites','db','jobs')),'备份结构异常')
     for j in s['jobs'].values():validate_schedule(j)
     db_allocations(s,databases)  # validate bindings only, not a pooled allocation
+    deployment.site_bindings(s['sites'])
     seen=set()
     for k,t in s['sites'].items():
         valid(k)
@@ -1079,18 +1090,34 @@ def carry_site_versions(s,prior,new_site,when):
         s['sites'][new_site]['publication']={'code':f'OPS-{day[:4]}-YH{day}-{num}','at':when}
     if book:s[SITE_VERSION_LEDGER]=book
 
+def retain_site_tls_enrollment(site,prior_site):
+    # Content/config snapshots cannot restore authority to enroll a hostname.
+    # Keep only the destination's current matching site/domain grants.
+    grants={d:x for d,x in deployment.site_grants(prior_site).items() if d in site['domains']}
+    if grants:site['autoTLS']=grants
+    else:site.pop('autoTLS',None)
+
+
+def retain_site_tls_enrollments(restored,prior):
+    for key,site in restored['sites'].items():
+        retain_site_tls_enrollment(site,prior['sites'].get(key,{}))
+
+
 def history(s,reason,prior,*,needs_warmup=True,commit_guard=None,new_site=None):
     check_state(s,prior=prior)
     validate_release_changes(prior,s)
     if needs_warmup:warmup(prior,s)
-    with commit_guard() if commit_guard is not None else contextlib.nullcontext():
+    oldbindings=deployment.site_bindings(prior['sites'])
+    newbindings=deployment.site_bindings(s['sites'])
+    lock=deployment.site_cert_lock(exclusive=True) if oldbindings!=newbindings and deployment.issuance().auto_sites else contextlib.nullcontext()
+    with lock, (commit_guard() if commit_guard is not None else contextlib.nullcontext()):
         when=now()
         carry_site_versions(s,prior,new_site,when)
         atomic(HIST/prior['v'],pack(prior))
         s.update(why=reason,when=when,v=uid())
         atomic(LIVE,pack(s))
     with contextlib.suppress(OSError): (WEB/'starting.json').unlink(missing_ok=True)
-    if {d for t in s['sites'].values() for d in t['domains']}!={d for t in prior['sites'].values() for d in t['domains']}:
+    if oldbindings!=newbindings:
         with contextlib.suppress(OSError): atomic(WEB/'request',s['v'].encode())
     try:
         for p in list_ids(HIST)[60:]: p.unlink()
@@ -1855,12 +1882,21 @@ def certificates(s):
         attempt=snap.get('attempts',{}).get(d,{})
         if attempt.get('state')==c.get('state'):
             c['attemptedAt']=attempt.get('time')
-    for d,c in known.items():
-        if not policy.allows(d) and c.get('method')=='http':
-            c.update(state='disabled',policy='当前未授权自动续签，原证书保留')
-    return dict(asOf=now(),checked=snap.get('checked'),items=[known.get(d) or {'domain':d,'type':'未签发',
-        'state':'pending' if policy.allows(d) else 'disabled','expires':0,
-        'policy':'等待验证' if policy.allows(d) else '未配置证书策略'} for d in hosts])
+    bindings=deployment.site_bindings(s['sites'])
+    def current(d):
+        wanted=policy.method(d,bindings.get(d))
+        c=known.get(d)
+        binding=bindings.get(d) if policy.automatic(d,bindings.get(d)) else None
+        if c:
+            c=c.copy()
+            recorded=c.pop('binding',None)
+            if c.get('method')==wanted and recorded==binding:return c
+            if wanted=='disabled':
+                return {**c,'method':'disabled','state':'disabled','policy':'当前未授权自动续签，原证书保留'}
+        return {'domain':d,'type':'未签发','expires':0,'method':wanted,
+                'state':'pending' if wanted!='disabled' else 'disabled',
+                'policy':'等待证书任务检查域名与验证入口' if wanted!='disabled' else '未配置证书策略'}
+    return dict(asOf=now(),checked=snap.get('checked'),items=[current(d) for d in hosts])
 
 def trend_points(samples,end,mem):
     # sadf timestamps are UTC (-U); input rates are KiB/s. Never expose process or NIC names.
@@ -2169,7 +2205,8 @@ def _dispatch(s,op,q,*,source='owner',commit_guard=None):
     if op=='cert':
         policy=deployment.issuance()
         hosts={PANEL}|{host for site in s['sites'].values() for host in site['domains']}
-        require(any(policy.method(h)!='disabled' for h in hosts),'未配置任何获授权的证书签发或导入策略')
+        bindings=deployment.site_bindings(s['sites'])
+        require(any(policy.method(h,bindings.get(h))!='disabled' for h in hosts),'未配置任何获授权的证书签发或导入策略')
         atomic(WEB/'request',str(now()).encode())
         return {'queued':True}
     if op=='dbcheck':
@@ -2205,7 +2242,7 @@ def _dispatch(s,op,q,*,source='owner',commit_guard=None):
     prior=json.loads(pack(s))
     output=None
     if op=='site':
-        edit_site(s,q)
+        edit_site(s,q,source=source)
     elif op=='sitequota':
         raise Problem('网站不再设置固定容量，请刷新面板')
     elif op=='retire':
@@ -2254,11 +2291,14 @@ def _dispatch(s,op,q,*,source='owner',commit_guard=None):
     elif op=='unjob': del s['jobs'][valid(name)]
     elif op=='rollback':
         s=load(HIST/valid(name,ID))
+        retain_site_tls_enrollments(s,prior)
         carry_backup_schedule(prior,s)
     elif op=='siteback':
         valid(name)
         require(name in s['sites'],'站点不存在')
-        s['sites'][name]=resolve_retained_site_point(s,name,q.get('from'))
+        restored=resolve_retained_site_point(s,name,q.get('from'))
+        retain_site_tls_enrollment(restored,prior['sites'][name])
+        s['sites'][name]=restored
     elif op=='restore':
         require(q.get('confirm')=='恢复','请先核对快照和恢复范围')
         src=BAK/valid(name,ID)
@@ -2269,6 +2309,7 @@ def _dispatch(s,op,q,*,source='owner',commit_guard=None):
         def unchanged():
             require(token==fingerprint(src),'恢复期间快照已变更，已停止操作')
         s=unpack(archive(name,valid(q.get('sha256'),HASH)),guard=unchanged,prior=s)
+        retain_site_tls_enrollments(s,prior)
         carry_backup_schedule(prior,s)
     else: raise Problem('未知操作')
     if op in CHANGES:
@@ -2506,6 +2547,7 @@ def main():
                 if LIVE.exists(): atomic(DATA/('damaged-'+uid()),LIVE.read_bytes(),0o600)
                 prior=new_state()
             restored=unpack(f,prior=prior)
+            retain_site_tls_enrollments(restored,prior)
             carry_backup_schedule(prior,restored)
             history(restored,'SSH 灾备恢复',prior)
             return

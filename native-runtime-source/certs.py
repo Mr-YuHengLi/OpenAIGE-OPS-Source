@@ -1,5 +1,5 @@
 """Independent certificate publisher, run only by oa-certs.service (never by the web server)."""
-import errno, fcntl, grp, ipaddress, json, os, re, shutil, ssl, stat, subprocess, sys, tempfile, time
+import errno, fcntl, grp, hashlib, ipaddress, json, os, re, shutil, ssl, stat, subprocess, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import deployment
@@ -11,6 +11,7 @@ CREDS=Path(os.environ.get('CREDENTIALS_DIRECTORY','/etc/oa-ops/import'))/'import
 POLICY=Path('/etc/oa-ops/issuance.json')
 PANEL=deployment.configured_host()
 SERVER='https://acme-v02.api.letsencrypt.org/directory'
+TRUST_PATH=Path('/etc/ssl/certs')
 DAY=86400
 os.umask(0o077)
 
@@ -42,7 +43,7 @@ def meta(p,host):
     return {'domain':host,'issuer':fields['issuer'],'expires':until,'serial':fields['serial'],'start':int(ssl.cert_time_to_seconds(fields['notBefore'])),
             'fingerprint':f,'type':'本机自签' if fields['issuer']==fields['subject'] else 'CA 签发'}
 
-def install(host,data,local=False):
+def install(host,data,local=False,*,before_publish=None):
     dest='panel' if host==PANEL else 'sites'
     group='oa-panel' if host==PANEL else 'oa-gate'
     final=BASE/dest/(host+'.pem')
@@ -52,14 +53,17 @@ def install(host,data,local=False):
         call('openssl','x509','-in',p,'-noout','-checkend','3600')
         if public('x509','-in',p,'-noout','-pubkey')!=public('pkey','-in',p,'-passin','pass:','-pubout'):
             raise ValueError('key mismatch')
-        chain=['-CAfile',str(p)] if local else ['-CApath','/etc/ssl/certs','-untrusted',str(p)]
+        chain=['-CAfile',str(p)] if local else ['-CApath',str(TRUST_PATH),'-untrusted',str(p)]
         call('openssl','verify','-purpose','sslserver','-verify_hostname',host,*chain,str(p))
         info=meta(p,host)
-        if final.exists():
-            old=final.read_bytes()
-            if old==data: return
-            publish(CA/(host+'.previous'),old,0o600)
-        publish(final,data,0o640,group)
+        def commit():
+            if final.exists():
+                old=final.read_bytes()
+                if old==data: return
+                publish(CA/(host+'.previous'),old,0o600)
+            publish(final,data,0o640,group)
+        if before_publish is None:commit()
+        else:before_publish(final,data,commit)
         print('published',host,info['type'],info['serial'],flush=True)
 
 def selfsign(host):
@@ -74,15 +78,35 @@ def selfsign(host):
 
 
 def valid(host):
-    return (isinstance(host,str) and len(host)<=244 and not host.rsplit('.',1)[-1].isnumeric()
-            and re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+',host))
+    return deployment.hostname(host)
 
 def private_name(host):
     return host.endswith(('.test','.example','.localhost','.local','.internal','.invalid','.home.arpa')) or any(
         host==d or host.endswith('.'+d) for d in ('example.com','example.org','example.net'))
 
-def webroot(host):
+def proof_group(policy):
+    configured=os.environ.get("OA_ACME_PROOF_GROUP","")
+    if not configured:
+        return "oa-gate"  # Preserve historical schema1 and older private layouts.
+    if policy.schema!=2 or configured!="oa-proof":
+        raise deployment.DeploymentError("invalid managed HTTP-01 proof group")
+    return configured
+
+
+def webroot(host,group="oa-gate"):
     root=BASE/'http'
+    if group=="oa-proof":
+        # The root edge provisions these directories before its fresh proof
+        # ACK; the managed cert worker cannot create or adopt the ancestors.
+        gid=grp.getgrnam(group).gr_gid
+        base=root if host==PANEL else root/host
+        well=base/'.well-known'
+        leaf=well/'acme-challenge'
+        for p,owner in ((root,0),(base,0),(well,0),(leaf,os.geteuid())):
+            st=p.lstat()
+            if (not stat.S_ISDIR(st.st_mode) or st.st_uid!=owner or st.st_gid!=gid or stat.S_IMODE(st.st_mode)!=0o750):
+                raise deployment.DeploymentError("managed challenge directory not provisioned")
+        return base
     if host!=PANEL:
         root=root/host
         for p in (root,root/'.well-known',root/'.well-known/acme-challenge'):
@@ -128,6 +152,8 @@ def dns_ready(host,address,view=None):
         return '未配置服务器公网 IPv4'
     view=view or dns_view(host)
     if not view['known']:return 'DNS 查询超时，稍后自动重试'
+    if view['known']<view['peers'] or view['mixed']:
+        return '不同 DNS 解析结果尚未一致，稍后自动重试'
     # This release only verifies direct HTTP-01 over IPv4. A different A
     # answer is not necessarily a CDN, and an AAAA record is not itself bad.
     if view['aaaa'] and view['a']!=[address]:
@@ -138,8 +164,28 @@ def dns_ready(host,address,view=None):
         return '检测到 AAAA；本版未验证 IPv6 公网入口，双栈请配置已授权的 DNS-01'
     return ''
 
-def certdir(host):
-    return CA/(host+'_ecc')
+def cert_home(binding):
+    if binding is None:return CA
+    if not deployment.BINDING.fullmatch(binding):raise ValueError('invalid certificate enrollment')
+    return CA/'ops-auto-sites'/binding
+
+
+def ensure_cert_home(binding):
+    home=cert_home(binding)
+    if binding:
+        # Never reuse ACME key/config material from a former binding or from
+        # an explicit/manual deployment of the same hostname.
+        for directory in (home.parent,home):
+            directory.mkdir(mode=0o700,exist_ok=True)
+            st=directory.lstat()
+            if (not stat.S_ISDIR(st.st_mode) or st.st_uid!=os.geteuid()
+                    or stat.S_IMODE(st.st_mode)!=0o700):
+                raise ValueError('unsafe certificate authority directory')
+    return home
+
+
+def certdir(host,binding=None):
+    return cert_home(binding)/(host+'_ecc')
 
 def _saved_challenge(conf):
     # acme.sh --renew reuses its saved challenge. Read only a bounded regular
@@ -159,10 +205,10 @@ def _saved_challenge(conf):
         return value.decode('ascii')
     return None
 
-def renew_time(host,item):
+def renew_time(host,item,binding=None):
     # Read acme.sh's persisted CA/ARI schedule as data. Never source shell configuration.
     try:
-        conf=(certdir(host)/(host+'.conf')).read_text()
+        conf=bounded_regular_bytes(certdir(host,binding)/(host+'.conf'),65536).decode()
         match=re.search(r"(?m)^Le_NextRenewTime=['\"]?(\d+)['\"]?\s*$",conf)
         if match:
             due=int(match[1])
@@ -172,6 +218,13 @@ def renew_time(host,item):
 
 class OrderError(RuntimeError):
     pass
+
+
+class EdgeProofPending(OrderError):
+    pass
+
+
+EDGE_PROOF_PENDING='等待公网验证入口就绪，保留现有证书'
 
 def diagnosis(log,method):
     # The raw ACME response may contain challenge strings or credentials; publish fixed messages only.
@@ -208,12 +261,15 @@ def permit_http_tokens(folder,group_id):
             finally: os.close(fd)
     finally: os.close(dfd)
 
-def request(host,policy,renew):
-    if not policy.allows(host):raise OrderError('HTTP-01 需要明确授权')
+def request(host,policy,renew,*,binding=None):
+    if not policy.allows(host,binding):raise OrderError('HTTP-01 需要明确授权')
+    require_public_edge_proof(host,binding,policy)
     helper=deployment.acme_bin(policy)
-    root=webroot(host)
-    d=certdir(host)
-    cmd=[helper,'--home',str(deployment.ACME_HELPER.parent),'--config-home',str(CA),'--cert-home',str(CA),
+    group=proof_group(policy)
+    root=webroot(host,group)
+    home=ensure_cert_home(binding)
+    d=certdir(host,binding)
+    cmd=[helper,'--home',str(deployment.ACME_HELPER.parent),'--config-home',str(CA),'--cert-home',str(home),
          '--server',SERVER,'--no-color']
     if renew:
         saved=d/(host+'.conf')
@@ -222,7 +278,10 @@ def request(host,policy,renew):
         cmd+=['--renew','--ecc','-d',host]
     else:
         cmd+=['--issue','--webroot',str(root),'--keylength','ec-384','-d',host]
-    gate_gid=grp.getgrnam('oa-gate').gr_gid
+    gate_gid=grp.getgrnam(group).gr_gid
+    # Check immediately before invoking the helper. The authority lock is
+    # released before launching the process or doing any network I/O.
+    require_public_edge_proof(host,binding,policy)
     # Only the HTTP-01 tokens become readable by the proof server. Private keys stay in CA.
     with tempfile.TemporaryFile(dir=CA) as diagnostic, subprocess.Popen(
             cmd,stdout=diagnostic,stderr=subprocess.STDOUT,start_new_session=True,
@@ -238,7 +297,16 @@ def request(host,policy,renew):
         if p.returncode not in (0,2):
             diagnostic.seek(max(0,diagnostic.seek(0,2)-32768))
             raise OrderError(diagnosis(diagnostic.read(),'http'))
-    install(host,(d/'fullchain.cer').read_bytes()+b'\n'+(d/(host+'.key')).read_bytes())
+    def seal(final,data,commit):
+        if binding:
+            publish_automatic(host,binding,policy,final,data,commit)
+        elif policy.schema==2:
+            with deployment.site_cert_lock():
+                assert_public_edge_proof(host,None,policy)
+                commit()
+        else:
+            commit()
+    install(host,(d/'fullchain.cer').read_bytes()+b'\n'+(d/(host+'.key')).read_bytes(),before_publish=seal)
 
 def read_config(p,default):
     try:
@@ -250,11 +318,106 @@ def read_config(p,default):
 def managed():
     try:
         obj=json.loads((WEB/'live.json').read_bytes())
-        domains={h for site in obj['sites'].values() for h in site['domains'] if valid(h)}
-        domains.discard(PANEL)
-        return sorted(domains)[:384]
-    except (ValueError,KeyError,TypeError,OSError):
+        domains=deployment.site_bindings(obj['sites'])
+        domains.pop(PANEL,None)
+        return domains
+    except (ValueError,KeyError,TypeError,OSError,deployment.DeploymentError):
         return None
+
+
+def bounded_regular_bytes(path,limit):
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+    with os.fdopen(fd,'rb') as stream:
+        st=os.fstat(stream.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_size>limit:
+            raise ValueError('unsafe certificate state')
+        value=stream.read(limit+1)
+        if len(value)>limit:raise ValueError('certificate state exceeds limit')
+        return value
+
+
+def assert_public_edge_proof(host,binding,policy):
+    # Caller holds the short site/policy lock. Do not trust a supplied hostname
+    # or a status report: compute the same authority as the root edge from the
+    # current exact enrolled domains and root installation policy.
+    if policy.schema!=2:return
+    try:
+        import public_edge_authority
+        import public_edge_reconcile
+        active=deployment.issuance(POLICY)
+        if active!=policy or not active.allows(host,binding):
+            raise EdgeProofPending(EDGE_PROOF_PENDING)
+        live=json.loads(bounded_regular_bytes(WEB/'live.json',16<<20),object_pairs_hook=deployment.pairs)
+        authority=public_edge_authority.snapshot(PANEL,active,live)
+        if host==PANEL:
+            if binding is not None:raise EdgeProofPending(EDGE_PROOF_PENDING)
+        else:
+            current=deployment.site_bindings(live['sites']).get(host)
+            current=current if active.automatic(host,current) else None
+            if host not in authority.sites or current!=binding:
+                raise EdgeProofPending(EDGE_PROOF_PENDING)
+        if public_edge_reconcile.proof_authorized(host,authority.digest) is not True:
+            raise EdgeProofPending(EDGE_PROOF_PENDING)
+    except (ImportError,OSError,ValueError,TypeError,KeyError,deployment.DeploymentError):
+        raise EdgeProofPending(EDGE_PROOF_PENDING) from None
+
+
+def require_public_edge_proof(host,binding,policy):
+    if policy.schema!=2:return
+    try:
+        with deployment.site_cert_lock():
+            assert_public_edge_proof(host,binding,policy)
+    except (OSError,ValueError,deployment.DeploymentError):
+        raise EdgeProofPending(EDGE_PROOF_PENDING) from None
+
+
+def ownership_file(host):
+    return CA/(host+'.ops-auto.json')
+
+
+def automatic_material(host,final):
+    # An explicit import wins even if its cert happens to match an old receipt.
+    # For an exact OPS-managed digest, report the binding that actually owns
+    # the served bytes. A re-grant can issue fresh but must never reuse its key.
+    if os.path.lexists(CREDS/(host+'.pem')):return False,None
+    try:data=bounded_regular_bytes(final,65536)
+    except FileNotFoundError:return True,None
+    except (OSError,ValueError):return False,None
+    digest=hashlib.sha256(data).hexdigest()
+    try:
+        saved=json.loads(bounded_regular_bytes(ownership_file(host),4096))
+        if type(saved) is dict and saved.keys()=={'prior','current'}:
+            for proof in (saved['current'],saved['prior']):
+                if (type(proof) is dict and proof.keys()=={'binding','sha256'}
+                        and type(proof['binding']) is str and deployment.BINDING.fullmatch(proof['binding'])
+                        and proof['sha256']==digest):
+                    return True,proof
+    except (OSError,ValueError):pass
+    return False,None
+
+
+def assert_binding(host,binding,policy,final):
+    active=deployment.issuance(POLICY)
+    if (active!=policy or not active.automatic(host,binding)
+            or (managed() or {}).get(host)!=binding):
+        raise OrderError('域名配置已变更，保留原证书')
+    allowed,prior=automatic_material(host,final)
+    if not allowed:raise OrderError('已有外部证书，保持原配置')
+    return prior
+
+
+def publish_automatic(host,binding,policy,final,data,commit):
+    # Re-validate with the site's commit lock after ACME network work. Changes
+    # to the route/policy during issuance cannot publish to another binding.
+    with deployment.site_cert_lock():
+        prior=assert_binding(host,binding,policy,final)
+        assert_public_edge_proof(host,binding,policy)
+        # Write both hashes before the atomic certificate swap, so interruption
+        # cannot cause the still-valid existing cert to be treated as manual.
+        proof={'prior':prior,'current':{'binding':binding,'sha256':hashlib.sha256(data).hexdigest()}}
+        publish(ownership_file(host),json.dumps(proof).encode(),0o600)
+        commit()
+
 
 def reconcile():
     status=BASE/'status.json'
@@ -262,9 +425,10 @@ def reconcile():
     domains=managed()
     fallback=domains is None
     if fallback:
-        domains=[item['domain'] for item in old.get('items',[]) if item['domain']!=PANEL and valid(item['domain'])]
-    hosts=[PANEL,*domains]
+        domains={item['domain']:None for item in old.get('items',[]) if item['domain']!=PANEL and valid(item['domain'])}
+    hosts=[PANEL,*sorted(domains)]
     policy=deployment.issuance(POLICY)
+    bindings={h:t for h,t in domains.items() if policy.automatic(h,t)}
     address=policy.ipv4
     helper_ready=False
     if policy.provider=='letsencrypt-http01':
@@ -273,7 +437,8 @@ def reconcile():
             helper_ready=True
         except (OSError,deployment.DeploymentError):
             pass
-    attempts={h:val for h,val in old.get('attempts',{}).items() if h in hosts}
+    attempts={h:val for h,val in old.get('attempts',{}).items()
+              if h in hosts and isinstance(val,dict) and val.get('binding')==bindings.get(h)}
     records={}
     previous={x['domain']:x['dns'] for x in old.get('items',[]) if 'dns' in x}
     pending=[]
@@ -283,10 +448,19 @@ def reconcile():
     for host in hosts:
         now=int(time.time())
         p=BASE/('panel' if host==PANEL else 'sites')/(host+'.pem')
-        mode=policy.method(host)
+        binding=bindings.get(host)
+        mode=policy.method(host,binding)
         item=records[host]={'domain':host,'expires':0,'type':'未签发','state':'error','policy':'检查证书失败','method':mode}
         try:
-            if mode=='http' and host in previous: item['dns']=previous[host]
+            if binding:item['binding']=binding
+            owned=None
+            if binding:
+                allowed,owned=automatic_material(host,p)
+                if not allowed:
+                    item.update(state='external',policy='已有外部证书 · 保留原证书，由原签发方更新')
+                    if p.exists() and not p.is_symlink():item.update(meta(p,host))
+                    continue
+            if mode=='http' and host in previous and (not binding or host in attempts):item['dns']=previous[host]
             if p.exists(): item.update(meta(p,host))
             if mode=='disabled':
                 item.update(state='disabled',policy='自动签发未授权，原证书保留' if p.exists() else '自动签发未授权',
@@ -312,14 +486,15 @@ def reconcile():
                     item.update(state='local',policy='私有自签 · 自动轮换',renewAt=item['expires']-30*DAY)
                 else: item.update(state='external',policy='可信证书保留；私有自签不替换')
                 continue
-            if not policy.allows(host):raise OrderError('HTTP-01 需要明确授权')
+            if not policy.allows(host,binding):raise OrderError('HTTP-01 需要明确授权')
             if not helper_ready:
                 item.update(state='disabled',policy='签发组件未配置或未通过校验，原证书保留',reason='HELPER_UNVERIFIED')
                 continue
-            local=not p.exists() or item['type']=='本机自签'
+            regrant=owned is not None and owned['binding']!=binding
+            fresh=not p.exists() or item['type']=='本机自签' or regrant
             label='ACME · HTTP-01'
-            if not local:
-                due=renew_time(host,item)
+            if not fresh:
+                due=renew_time(host,item,binding)
                 item['renewAt']=due
                 if now<due:
                     item.update(state='ready',policy=label+' · 自动续签')
@@ -329,8 +504,9 @@ def reconcile():
             if now<prev.get('retry',0):
                 item.update(state=prev.get('state','retry'),policy=prev['status'],retry=prev['retry'],failures=prev.get('failures',0))
             else:
-                item.update(state='pending',policy='等待域名验证' if local else '等待自动续签')
-                pending.append((host,mode,p,local,prev))
+                note='等待重新签发，保留原证书' if regrant else '等待域名验证' if fresh else '等待自动续签'
+                item.update(state='pending',policy=note)
+                pending.append((host,mode,p,fresh,prev,binding))
         except Exception as exc:
             print('certificate check failed',host,type(exc).__name__,file=sys.stderr)
             item.update(state='error',policy='证书检查失败，保留现有版本')
@@ -338,53 +514,85 @@ def reconcile():
     # Keep console renewals ahead of new orders; rotate failed attempts behind new domains.
     pending.sort(key=lambda c:(c[0]!=PANEL,c[3],c[4].get('time',0)))
     budget=3
-    for host,mode,p,local,prev in pending[:24]:
+    for host,mode,p,fresh,prev,binding in pending[:24]:
         if not budget: break
         item=records[host]
         now=int(time.time())
         if host!=PANEL and fallback: continue
         try:
-            if not policy.allows(host):continue
+            if not policy.allows(host,binding):continue
+            require_public_edge_proof(host,binding,policy)
+            if binding:
+                # Detect a lost root lock, changed policy or stale binding
+                # before starting an order; do not hold it across network I/O.
+                with deployment.site_cert_lock():
+                    assert_binding(host,binding,policy,p)
             # Refuse an unverified helper before any outbound DNS query.
             deployment.acme_bin(policy)
             item['dns']=dns_view(host)
             reason=dns_ready(host,address,item['dns'])
             if reason:
-                # No order until routing is ready. DNS is rechecked at the next run.
+                # No order until routing is ready. Preserve the DNS retry floor
+                # across service restarts and request-file event triggers.
                 item.update(state='dns',policy=reason,retry=now+900)
-                attempts[host]={'time':now,'status':reason,'state':'dns','failures':prev.get('failures',0)}
+                attempts[host]={'time':now,'status':reason,'state':'dns','retry':now+900,
+                                'failures':prev.get('failures',0),'binding':binding}
                 continue
-            if host!=PANEL and host not in (managed() or []): continue
+            if host!=PANEL:
+                current=managed() or {}
+                if host not in current or (binding and current.get(host)!=binding):continue
+            if binding:
+                with deployment.site_cert_lock():
+                    assert_binding(host,binding,policy,p)
             budget-=1
-            item.update(state='issuing',policy='正在申请可信证书' if local else '正在续签')
+            item.update(state='issuing',policy='正在申请可信证书' if fresh else '正在续签')
             save()
             before=item.get('serial')
-            request(host,policy,not local)
+            request(host,policy,not fresh,binding=binding)
             item.update(meta(p,host))
-            due=renew_time(host,item)
+            due=renew_time(host,item,binding)
             if item['type']!='CA 签发' or (item['serial']==before and due<=now):
                 raise RuntimeError('unchanged')
             item.update(state='ready',policy='ACME · '+mode.upper()+'-01 · 自动续签',renewAt=due)
             attempts.pop(host,None)
+        except EdgeProofPending:
+            # This is an edge coordination wait, not a CA or DNS failure.
+            # A new ACK can wake the issuer immediately; don't persist a delay.
+            attempts.pop(host,None)
+            item.update(state='pending',reason='EDGE_PROOF_PENDING',policy=EDGE_PROOF_PENDING)
         except Exception as exc:
             print('ACME verification failed',host,type(exc).__name__,file=sys.stderr)
-            reason='申请未通过，检查解析及 80 端口' if local else '续签未完成，保留原证书'
+            reason=('申请未通过，保留原证书' if p.exists() else '申请未通过，检查解析及 80 端口') if fresh else '续签未完成，保留原证书'
             if isinstance(exc,OrderError): reason=str(exc)
             if isinstance(exc,subprocess.CalledProcessError): reason='证书链、域名或密钥校验失败'
             failures=min(5,prev.get('failures',0)+1)
             if '限流' in reason:failures=5
             retry=int(time.time())+(900,3600,10800,21600,43200)[failures-1]
-            attempts[host]={'time':now,'retry':retry,'failures':failures,'status':reason,'state':'retry'}
+            attempts[host]={'time':now,'retry':retry,'failures':failures,'status':reason,'state':'retry','binding':binding}
             item.update(state='retry',policy=reason,retry=retry,failures=failures)
         finally:
             save()
     try:
         deployment.acme_bin(policy)
-        stale=[h for h,x in records.items() if policy.allows(h) and x.get('dns',{}).get('time',0)<time.time()-900]
+        stale=[h for h,x in records.items() if policy.allows(h,bindings.get(h))
+               and x['state'] in ('ready','retry','pending')
+               and x.get('dns',{}).get('time',0)<time.time()-900]
     except (OSError,deployment.DeploymentError):stale=[]
+    refreshed=False
     for h in sorted(stale,key=lambda h:records[h].get('dns',{}).get('time',0))[:5]:
+        binding=bindings.get(h)
+        if binding:
+            if records[h]['state']!='ready':continue
+            try:
+                with deployment.site_cert_lock():
+                    assert_binding(h,binding,policy,BASE/'sites'/(h+'.pem'))
+            except (OSError,ValueError,OrderError,deployment.DeploymentError):
+                continue
+        try:require_public_edge_proof(h,binding,policy)
+        except EdgeProofPending:continue
         records[h]['dns']=dns_view(h)
-    if stale:save()
+        refreshed=True
+    if refreshed:save()
 
 def main():
     if os.geteuid()==0:raise RuntimeError('certificate worker must use its dedicated non-root account')

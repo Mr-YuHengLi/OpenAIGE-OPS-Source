@@ -4036,7 +4036,7 @@ async function act(op,k,trigger){
  case 'clearSites':siteQuery=siteFilter='';view.innerHTML=sitePage();return;
  case 'sitetls':{
   const s=state.sites[k];
-  return modal(title(k+' · 域名与证书','绑定新域名后，独立任务会自动申请证书并续签。')+
+  return modal(title(k+' · 域名与证书','已启用自动 HTTPS 的新域名会在解析通过后申请证书并自动续签；已有外部证书保留。')+
    s.domains.map((d,i)=>{
     const c=state.certs.items.find(x=>x.domain===d);
     return row(h(d)+' '+tag(i?'别名':'主域名'),c?h(c.type+' · '+certHint(c)[0]):'等待首次验证',button('诊断','diagnose',d)+(c?button('证书','certinfo',d):''))
@@ -4053,7 +4053,7 @@ async function act(op,k,trigger){
   return act('diagnose',k);
  case 'toggleSite':{
   const s=state.sites[k];
-  return confirmOp((s.enabled?'暂停':'启用')+k,'仅影响此站点的路由和应用进程。绑定的域名仍会检查证书。','site',{name:k,edit:true,enabled:!s.enabled,domains:s.domains,upstream:s.upstream,runtime:kindOf(s),health:s.health||'/'})
+  return confirmOp((s.enabled?'暂停':'启用')+k,'仅影响此站点的路由和应用进程。暂停期间，新的自动 HTTPS 签发与续签暂停，现有证书保留。','site',{name:k,edit:true,enabled:!s.enabled,domains:s.domains,upstream:s.upstream,runtime:kindOf(s),health:s.health||'/'})
  }
  case 'access':return showLog(k);
  case 'diagnose':return diagnoseDomain(k);

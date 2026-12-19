@@ -57,7 +57,7 @@ func main() {
 		return
 	}
 	log.SetFlags(log.Ldate | log.Ltime | log.LUTC)
-	if len(os.Args) != 2 || (os.Args[1] != "panel" && os.Args[1] != "sites-local") {
+	if len(os.Args) != 2 || (os.Args[1] != "panel" && os.Args[1] != "sites-local" && os.Args[1] != "sites-tls-edge") {
 		log.Fatal("panel only")
 	}
 	host := os.Getenv("OPS_PANEL_HOST")
@@ -65,9 +65,13 @@ func main() {
 		log.Fatal("set a valid OPS_PANEL_HOST in this installation")
 	}
 	domain = host
-	if os.Args[1] == "sites-local" {
+	if os.Args[1] == "sites-local" || os.Args[1] == "sites-tls-edge" {
 		if os.Getuid() == 0 || os.Getuid() != os.Geteuid() {
 			log.Fatal("run the site gateway as the dedicated non-root service user")
+		}
+		if os.Args[1] == "sites-tls-edge" {
+			run("127.0.0.1:9343", &gateway{}, true, false)
+			return
 		}
 		// Per-install owner-side HTTP witness. No public listener; no
 		// trusted proxy or interface pretense. Domain selection stays in gateway.
