@@ -202,9 +202,9 @@ def stage_lock():
         os.close(fd)
 
 
-def cmd(*argv,input=None,env=ENV):
+def cmd(*argv,input=None,env=ENV,timeout=45):
     r=subprocess.run(list(map(str,argv)),stdin=subprocess.DEVNULL if input is None else None,input=input,
-                     env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=45)
+                     env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout)
     require(r.returncode==0,f"Stage command {Path(argv[0]).name} failed.")
     return r.stdout
 
@@ -306,7 +306,7 @@ def ensure_dns_client():
             "-o","Dir::Cache::pkgcache=","-o","Dir::Cache::srcpkgcache=","-o","Acquire::Languages=none",
             "-o","Acquire::AllowInsecureRepositories=false","-o","Acquire::Check-Valid-Until=true",
             "-o","Acquire::https::Verify-Peer=true","-o","Acquire::https::Verify-Host=true",
-            "-o","APT::Get::AllowUnauthenticated=false","-o","Acquire::Retries=1")
+            "-o","APT::Get::AllowUnauthenticated=false","-o","APT::Update::Error-Mode=any","-o","Acquire::Retries=1")
         def apt(*mode):
             result=subprocess.run([*args,*mode],env={**ENV,"DEBIAN_FRONTEND":"noninteractive"},
                 stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=360)
@@ -467,7 +467,7 @@ def main(argv=None):
                 require(all(digest(read_regular(runtime/name,FILE_MAX,uid=0))==sha
                             for name,sha in manifest["entries"].items()),
                         "Installed managed program differs from independently verified archive.")
-                response=cmd("/usr/bin/python3","-I","-B",controller,"enroll" if action=="install" else "status")
+                response=cmd("/usr/bin/python3","-I","-B",controller,"enroll" if action=="install" else "status",timeout=220)
                 result["lifecycle"]=json.loads(response)
         elif action=="prepare":
             d=check_fresh(target)
