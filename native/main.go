@@ -32,7 +32,7 @@ import (
 )
 
 // Set at release build time, never regenerated on service startup.
-var panelVersion = "1.1.6"
+var panelVersion = "1.1.7"
 
 var domain = "ops.example.test"
 

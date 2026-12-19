@@ -258,6 +258,28 @@ def current_link(which):
     require(p.is_symlink() and os.readlink(p)==actual,"Existing program pointer is outside this stage.")
 
 
+def port_issue(ports):
+    if ports[1]=="PORTS_OCCUPIED":
+        return "PORTS_OCCUPIED · 待激活：本机 TCP "+"/".join(map(str,ports[2]))+" 已占用。未停止现有服务，请核对入口后重试。"
+    return "PORTS_INDETERMINATE · 待激活：未能确认本机 TCP 80/443 的监听状态。"
+
+
+def activation_note(host,ip,lifecycle):
+    stage=lifecycle.get("stage")
+    if stage=="waiting-for-direct-ipv4":
+        prefix="已检测到监听，DNS 待复核" if lifecycle.get("public_https") else "待激活"
+        return f"{prefix}：请将 {host} 的 A 记录直接指向 {ip}，核对多余的 A、AAAA 和代理设置。"
+    if stage=="proof-ready-certificate-pending":
+        return "待激活：证书尚未就绪。请核对公网 TCP 80 的域名验证路径及 443 入口，稍后复查。"
+    if stage=="prepared-certificate-or-owner-pending":
+        return "待激活：请核对可信证书、TCP 80/443 和首次改密状态。"
+    if stage=="localhost-owner-ready":
+        return "待激活：管理入口限本机，请通过已核验的 SSH 转发完成首次改密后再检查状态。"
+    if stage in ("public","public-listener-observed"):
+        return f"已检测到本机监听，公网尚未实测。请从外网核对 https://{host}/ 的可信证书和登录页。"
+    return "尚未确认激活，请先检查安装状态；不要重复覆盖安装。"
+
+
 def check_fresh(target,*,require_dig=True):
     osr=Path("/etc/os-release").read_text().splitlines()
     require(os.geteuid()==os.getuid()==0 and platform.machine()=="x86_64" and
@@ -265,7 +287,8 @@ def check_fresh(target,*,require_dig=True):
             Path("/proc/1/comm").read_text().strip()=="systemd","Requires a qualified Ubuntu 24.04 amd64 systemd host.")
     require(target.ipv6 is None,"This qualification is limited to direct IPv4 DNS.")
     ports=onboarding.check_ports()
-    require(ports[0],ports[1])
+    if not ports[0]:
+        raise StageRefused(port_issue(ports))
     programs=("/usr/bin/openssl","/usr/bin/setpriv","/usr/bin/ss")
     if require_dig:
         programs+=("/usr/bin/dig",)
@@ -514,6 +537,8 @@ def main(argv=None):
                         "Installed managed program differs from independently verified archive.")
                 response=cmd("/usr/bin/python3","-I","-B",controller,"enroll" if action=="install" else "status",timeout=220)
                 result["lifecycle"]=json.loads(response)
+                result["activation_note"]=activation_note(target.host,target.ipv4,result["lifecycle"])
+                result["public_reachability_verified"]=False
         elif action=="prepare":
             d=check_fresh(target)
             result=initialize(target,a.sha256,manifest,files)
@@ -521,13 +546,13 @@ def main(argv=None):
         else:
             result={"stage":"bundle-matches-requested-digest","hostname":target.host,"program_sha256":a.sha256,
                     "services_started":False,"public_tls_enabled":False}
-        print(json.dumps(result,sort_keys=True))
+        print(json.dumps(result,sort_keys=True,ensure_ascii=False))
         return 0
     except (StageRefused,onboarding.PreflightError,deployment.DeploymentError,OSError,ValueError,
             zipfile.BadZipFile,subprocess.SubprocessError) as error:
         # Do not print subprocess stderr, installer input, or account metadata.
         print(json.dumps({"stage":"refused","reason":str(error) if isinstance(error,(StageRefused,onboarding.PreflightError))
-             else type(error).__name__}),file=sys.stderr)
+             else type(error).__name__},ensure_ascii=False),file=sys.stderr)
         return 1
 
 

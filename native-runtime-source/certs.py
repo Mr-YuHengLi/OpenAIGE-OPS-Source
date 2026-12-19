@@ -261,9 +261,46 @@ def permit_http_tokens(folder,group_id):
             finally: os.close(fd)
     finally: os.close(dfd)
 
+def exact_material(host,final):
+    # Root approval for a hostname is NOT ownership of an existing keypair.
+    # Never infer it from an issuer, a filename or a stale ACME order.
+    if os.path.lexists(CREDS/(host+'.pem')):return False,None
+    try:raw=bounded_regular_bytes(final,65536)
+    except FileNotFoundError:return True,None
+    except (OSError,ValueError):return False,None
+    actual=hashlib.sha256(raw).hexdigest()
+    try:
+        receipt=json.loads(bounded_regular_bytes(CA/(host+'.ops-exact.json'),4096),
+                           object_pairs_hook=deployment.pairs)
+        if (type(receipt) is dict and set(receipt)=={'host','current','previous'}
+                and receipt['host']==host and actual in (receipt['current'],receipt['previous'])):
+            return True,actual
+    except (ValueError,OSError,deployment.DeploymentError):pass
+    return False,None
+
+
+def exact_owner(host,final):
+    ok,digest=exact_material(host,final)
+    if not ok:raise OrderError('检测到外部证书，保留原文件')
+    return digest
+
+
+def publish_exact(host,policy,final,data,previous,commit):
+    with deployment.site_cert_lock():
+        assert_public_edge_proof(host,None,policy)
+        if exact_owner(host,final)!=previous:
+            raise OrderError('签发期间原证书已变化，保留当前文件')
+        receipt={'host':host,'previous':previous,'current':hashlib.sha256(data).hexdigest()}
+        publish(CA/(host+'.ops-exact.json'),json.dumps(receipt).encode(),0o600)
+        # A crash between these writes leaves the previous digest recognizable.
+        commit()
+
+
 def request(host,policy,renew,*,binding=None):
     if not policy.allows(host,binding):raise OrderError('HTTP-01 需要明确授权')
     require_public_edge_proof(host,binding,policy)
+    if policy.schema==2 and binding is None:
+        previous=exact_owner(host,BASE/('panel' if host==PANEL else 'sites')/(host+'.pem'))
     helper=deployment.acme_bin(policy)
     group=proof_group(policy)
     root=webroot(host,group)
@@ -301,9 +338,7 @@ def request(host,policy,renew,*,binding=None):
         if binding:
             publish_automatic(host,binding,policy,final,data,commit)
         elif policy.schema==2:
-            with deployment.site_cert_lock():
-                assert_public_edge_proof(host,None,policy)
-                commit()
+            publish_exact(host,policy,final,data,previous,commit)
         else:
             commit()
     install(host,(d/'fullchain.cer').read_bytes()+b'\n'+(d/(host+'.key')).read_bytes(),before_publish=seal)
@@ -454,11 +489,12 @@ def reconcile():
         try:
             if binding:item['binding']=binding
             owned=None
-            if binding:
-                allowed,owned=automatic_material(host,p)
+            if binding or (mode=='http' and policy.schema==2):
+                if binding:allowed,owned=automatic_material(host,p)
+                else:allowed,_=exact_material(host,p)
                 if not allowed:
                     item.update(state='external',policy='已有外部证书 · 保留原证书，由原签发方更新')
-                    if p.exists() and not p.is_symlink():item.update(meta(p,host))
+                    if p.is_file() and not p.is_symlink():item.update(meta(p,host))
                     continue
             if mode=='http' and host in previous and (not binding or host in attempts):item['dns']=previous[host]
             if p.exists(): item.update(meta(p,host))

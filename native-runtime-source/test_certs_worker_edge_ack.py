@@ -160,6 +160,50 @@ class WorkerProof(unittest.TestCase):
         self.ack()
         self.cannot_launch(self.SITE)
 
+    def test_explicit_panel_and_site_do_not_adopt_manual_material(self):
+        self.policy=self.policy_with(auto=False,extra={self.SITE:'http'})
+        self.ack()
+        for host,folder in ((self.PANEL,'panel'),(self.SITE,'sites')):
+            final=self.base/folder/(host+'.pem')
+            final.write_bytes(b'manual')
+            with self.assertRaises(certs.OrderError):certs.request(host,self.policy,False)
+            self.assertEqual(final.read_bytes(),b'manual')
+        with mock.patch.object(certs,'meta',return_value={}),mock.patch.object(certs,'dns_view') as lookup:
+            certs.reconcile()
+            self.assertTrue(all(x['state']=='external' for x in json.loads((self.base/'status.json').read_bytes())['items']))
+            lookup.assert_not_called()
+        self.order.assert_not_called()
+
+    def test_explicit_first_issue_interruption_renewal_and_late_manual_import(self):
+        self.policy=self.policy_with(auto=False,extra={self.SITE:'http'})
+        self.ack()
+        for host,folder in ((self.PANEL,'panel'),(self.SITE,'sites')):
+            final=self.base/folder/(host+'.pem')
+            def write(data,before):
+                certs.publish_exact(host,self.policy,final,data,before,lambda:final.write_bytes(data))
+            write(b'first',None)
+            before=certs.exact_owner(host,final)
+            with self.assertRaises(OSError):
+                certs.publish_exact(host,self.policy,final,b'interrupted',before,mock.Mock(side_effect=OSError()))
+            self.assertEqual(before,certs.exact_owner(host,final))
+            write(b'renewed',before)
+            self.assertEqual(final.read_bytes(),b'renewed')
+            after=certs.exact_owner(host,final)
+            final.write_bytes(b'manual')
+            with self.assertRaises(certs.OrderError):write(b'late',after)
+            self.assertEqual(final.read_bytes(),b'manual')
+
+    def test_explicit_import_appearing_during_first_order(self):
+        self.ack()
+        final=self.base/'panel'/(self.PANEL+'.pem')
+        certs.CREDS.mkdir()
+        (certs.CREDS/(self.PANEL+'.pem')).write_bytes(b'manual')
+        commit=mock.Mock()
+        with self.assertRaises(certs.OrderError):
+            certs.publish_exact(self.PANEL,self.policy,final,b'first',None,commit)
+        commit.assert_not_called()
+        self.assertFalse(final.exists())
+
     def test_reconcile_pending_ack_then_immediate_resume(self):
         p=self.base/'status.json'
         dns=dict(a=[],aaaa=[],known=1,peers=1,mixed=False,time=int(certs.time.time()))
