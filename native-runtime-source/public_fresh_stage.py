@@ -327,7 +327,7 @@ def ensure_dns_client():
             "APT::Update::Error-Mode":"any",
             "Acquire::Retries":"1"
         }
-        config.write_text("".join(f'{key} "{value}";\\n' for key,value in settings.items()),encoding="ascii")
+        config.write_text(chr(10).join(f'{key} "{value}";' for key,value in settings.items())+chr(10),encoding="ascii")
         config.chmod(0o600)
         env={**ENV,"DEBIAN_FRONTEND":"noninteractive","APT_CONFIG":str(config)}
         probe=subprocess.run(("/usr/bin/apt-config","dump"),env=env,stdin=subprocess.DEVNULL,
