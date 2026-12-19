@@ -18,6 +18,12 @@ DNS 还没生效时，公网管理入口保持关闭；可原样再运行同一�
 
 本候选只支持全新安装，不是现有面板的迁移或更新命令。不要在已装面板、公用反代或占用 80/443 的生产主机上重跑新装。重启不覆盖数据，不等于升级和回滚已经获准；公共托管布局的程序更新以及旧生产布局迁移分别验收。
 
+If an edge refresh is interrupted, the controller parks only a verified
+private generation (or no generation), stops owned ingress and revokes old
+proof. A later, separate timer or install resume rechecks DNS, the local
+owner and trusted TLS before public management. Unknown or inconsistent
+recovery state remains blocked for operator review.
+
 ## Publisher handoff
 
 - Verify a clean aggregate commit and deterministic Linux amd64 Go binary, with the same full source commit in `go version -m`, the runtime manifest, the source snapshot and the release envelope. Archive source and corresponding third-party materials as exact separately linked assets; do not infer license coverage from a runtime filename.

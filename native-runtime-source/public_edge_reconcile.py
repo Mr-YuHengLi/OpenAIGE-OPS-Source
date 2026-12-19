@@ -22,6 +22,7 @@ import public_tls_edge
 _TOKEN = re.compile(r"[a-f0-9]{64}\Z")
 _BOOT=Path('/proc/sys/kernel/random/boot_id')
 _PROOF_TTL=600
+TRANSACTION_RECORDS=("pending.json","finishing.json","recovering.json")
 _REVISION = re.compile(r"[a-f0-9]{24}\Z")
 
 
@@ -203,7 +204,7 @@ class EdgeStore:
             os.close(fd)
 
     def pending(self):
-        return any(os.path.lexists(p) for p in (self.lease,self.finishing))
+        return any(os.path.lexists(self.state/n) for n in TRANSACTION_RECORDS)
 
     def begin(self, old, new):
         # O_EXCL plus the short state lock serialize only journal changes. No authority lock is
@@ -384,7 +385,7 @@ def _ack_matches(state, run, host, authority, *, owner):
             return False
         for path in (state, run, run/"allow"):
             _dir(path,owner)
-        if any(os.path.lexists(state/name) for name in ("pending.json","finishing.json")):
+        if any(os.path.lexists(state/name) for name in TRANSACTION_RECORDS):
             return False
         ack = _json_file(run/"proof-ack.json",owner)
         if not _fresh(ack) or ack.keys() != {"authority","generation","hosts","boot","deadline"}:
@@ -394,7 +395,7 @@ def _ack_matches(state, run, host, authority, *, owner):
         return bool(ack["authority"] == authority and os.readlink(state/"current") == "generations/" + digest
             and marker == {k:ack[k] for k in ("generation","boot","deadline")}
             and type(ack["hosts"]) is list and host in ack["hosts"]
-            and not any(os.path.lexists(state/name) for name in ("pending.json","finishing.json")))
+            and not any(os.path.lexists(state/name) for name in TRANSACTION_RECORDS))
     except (OSError, ValueError, EdgePending):
         return False
 

@@ -31,6 +31,7 @@ import public_challenge_dirs as challenge
 import public_edge_activate
 import public_edge_authority as authority
 import public_edge_reconcile as edge
+import public_edge_recovery as recovery
 import public_edge_systemd as systemd
 import public_native_units
 
@@ -305,7 +306,8 @@ class ManagedBootstrap:
         visible=systemd.listens(443,"00000000",pwd.getpwnam("oa-edge").pw_uid)
         local=systemd.listens(443,"0100007F",pwd.getpwnam("oa-edge").pw_uid)
         dns,reason=self.dns()
-        if any(os.path.lexists(STATE/n) for n in ("pending.json","finishing.json")):
+        blocked=recovery.has_interruption(STATE)
+        if blocked:
             phase="recovery-required"
         elif visible and self.has_public_intent():
             phase="public-listener-observed"
@@ -315,10 +317,25 @@ class ManagedBootstrap:
             phase="waiting-for-direct-ipv4"
         else:
             phase="prepared-certificate-or-owner-pending"
-        return {**self.report(phase),"public_https":bool(visible and self.has_public_intent()),
+        return {**self.report(phase),"public_https":bool(visible and not blocked and self.has_public_intent()),
+                "public_listener_observed":visible,
                 "dns_reason":reason,"public_reachability_verified":False}
 
+    def recover(self):
+        if not recovery.has_interruption(STATE):
+            return self.report("no-interrupted-edge-transaction")
+        # Exact installed units and the sole orchestration lease are already
+        # prerequisites. The recovery helper only parks; never activate in
+        # this call, even when administrator and DNS would otherwise qualify.
+        store=self.runtime()
+        result=recovery.recover_private(store,self.callbacks,panel=self.host)
+        require(result.changed,"EDGE_INSTALL_RECOVERY_NOT_WITNESSED")
+        return {**self.report("recovered-private"),"parked":result.parked,
+                "next":"A later invocation will recheck DNS and trusted localhost before exposing management."}
+
     def initial_or_refresh(self):
+        if recovery.has_interruption(STATE):
+            return self.recover()
         ok,reason=self.dns()
         if not ok:
             # The first boot never exposes management or even starts the
@@ -327,7 +344,7 @@ class ManagedBootstrap:
             visible=systemd.listens(443,"00000000",pwd.getpwnam("oa-edge").pw_uid)
             return {**self.report("waiting-for-direct-ipv4"),"public_https":visible,"dns_reason":reason,
                     "dns_record":{"type":"A","name":self.host,"value":self.ipv4}}
-        require(not any(os.path.lexists(STATE/n) for n in ("pending.json","finishing.json")),
+        require(not recovery.has_interruption(STATE),
                 "EDGE_INSTALL_RECOVERY_REQUIRED")
         store=self.runtime()
         self.preprovision()
@@ -379,6 +396,8 @@ class ManagedBootstrap:
     def run(self,step):
         if step=="status":
             return self.status()
+        if step=="recover":
+            return self.recover()
         if step in ("enroll","resume"):
             if step=="enroll":
                 self.shell_units()
@@ -387,7 +406,7 @@ class ManagedBootstrap:
             return self.initial_or_refresh()
         # Do not maintain public services while an unreviewed interrupted
         # transaction is open. Old program/data remain intact for recovery.
-        require(not any(os.path.lexists(STATE/n) for n in ("pending.json","finishing.json")),
+        require(not recovery.has_interruption(STATE),
                 "EDGE_INSTALL_RECOVERY_REQUIRED")
         store=self.runtime()
         self.preprovision()
@@ -419,7 +438,7 @@ class ManagedBootstrap:
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("step",choices=("prime","owner","activate","enroll","resume","status"))
+    p.add_argument("step",choices=("prime","owner","activate","enroll","resume","status","recover"))
     a=p.parse_args(argv)
     try:
         with lock():

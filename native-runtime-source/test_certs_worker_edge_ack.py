@@ -113,7 +113,7 @@ class WorkerProof(unittest.TestCase):
                 self.cannot_launch(binding=self.GRANT)
                 self.cannot_launch(self.PANEL)
         self.ack()
-        for name in ('pending.json','finishing.json'):
+        for name in ('pending.json','finishing.json','recovering.json'):
             f=self.state/name;f.write_text('{}')
             self.cannot_launch(binding=self.GRANT)
             f.unlink()

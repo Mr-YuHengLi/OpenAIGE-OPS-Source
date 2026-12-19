@@ -63,7 +63,7 @@ native-panel acme.sh nginx-bin haproxy-bin liblua5.4.so.0 edge-dependencies.json
 site_edit_intent.py vault.py engines.py runner.py public_proof.py public_tls_edge.py
 public_edge_authority.py public_edge_reconcile.py public_proof_expiry.py public_challenge_dirs.py
 public_activation_guard.py oa-ops-edge-expiry.service public_native_units.py
-public_edge_systemd.py public_edge_activate.py public_install_controller.py public-onboarding.py
+public_edge_systemd.py public_edge_activate.py public_edge_recovery.py public_install_controller.py public-onboarding.py
 """.split())
 ENV={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","LANG":"C.UTF-8"}
 READ=os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC
