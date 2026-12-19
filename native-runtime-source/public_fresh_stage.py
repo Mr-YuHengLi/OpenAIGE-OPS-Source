@@ -314,6 +314,12 @@ def ensure_dns_client():
             "Dir::Etc::parts":str(parts),
             "Dir::Etc::sourcelist":str(source),
             "Dir::Etc::sourceparts":str(sourceparts),
+            "Dir::Etc::netrc":str(main),
+            "Dir::Etc::netrcparts":str(parts),
+            "Dir::Etc::preferences":str(main),
+            "Dir::Etc::preferencesparts":str(parts),
+            "Dir::Etc::trusted":"/usr/share/keyrings/ubuntu-archive-keyring.gpg",
+            "Dir::Etc::trustedparts":str(parts),
             "Dir::State::Lists":str(outer/"lists"),
             "Dir::Cache::Archives":str(outer/"archives"),
             "Dir::Cache::pkgcache":"",
@@ -341,7 +347,10 @@ def ensure_dns_client():
             require(not any(item in folded for item in forbidden),"Host-wide APT actions are not allowed in setup.")
             if sep:
                 settings_seen[folded]=value
-        require(all(settings_seen.get(key.casefold())==f'"{value}";' for key,value in settings.items()),
+        # Ubuntu APT serializes Languages as a normalized list. Its parsed
+        # list may be empty; all authentication and input-path keys are exact.
+        require(all(settings_seen.get(key.casefold())==f'"{value}";' for key,value in settings.items()
+                    if key!="Acquire::Languages"),
                 "Initial APT policy differs from the required isolated vendor settings.")
         def apt(*mode):
             result=subprocess.run(["/usr/bin/apt-get",*mode],env=env,
