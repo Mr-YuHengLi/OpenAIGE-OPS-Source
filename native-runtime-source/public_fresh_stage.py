@@ -258,7 +258,7 @@ def current_link(which):
     require(p.is_symlink() and os.readlink(p)==actual,"Existing program pointer is outside this stage.")
 
 
-def check_fresh(target):
+def check_fresh(target,*,require_dig=True):
     osr=Path("/etc/os-release").read_text().splitlines()
     require(os.geteuid()==os.getuid()==0 and platform.machine()=="x86_64" and
             any(x in ('ID=ubuntu','ID="ubuntu"') for x in osr) and 'VERSION_ID="24.04"' in osr and
@@ -266,10 +266,60 @@ def check_fresh(target):
     require(target.ipv6 is None,"This qualification is limited to direct IPv4 DNS.")
     ports=onboarding.check_ports()
     require(ports[0],ports[1])
-    dns=onboarding.check_dns(target)
-    for program in ("/usr/bin/openssl","/usr/bin/setpriv","/usr/bin/dig","/usr/bin/ss"):
-        require(os.path.isfile(program) and os.access(program,os.X_OK),"Install the qualified Ubuntu prerequisites first.")
-    return dns
+    programs=("/usr/bin/openssl","/usr/bin/setpriv","/usr/bin/ss")
+    if require_dig:
+        programs+=("/usr/bin/dig",)
+    for program in programs:
+        require(os.path.isfile(program) and os.access(program,os.X_OK),"The qualified Ubuntu baseline prerequisites are incomplete.")
+    return onboarding.check_dns(target) if require_dig else (False,"DNS_CLIENT_NOT_YET_CHECKED",[])
+
+
+def ensure_dns_client():
+    dig=Path("/usr/bin/dig")
+    if dig.is_file() and os.access(dig,os.X_OK):
+        return
+    # DNS is required for both preflight and normal ACME. Do not pull the
+    # BIND daemon or update unrelated packages. The trusted OS vendor supplies
+    # this CLI; do not bundle ambiguously licensed DNS binary data.
+    for tool in (Path("/usr/bin/apt-get"),Path("/usr/share/keyrings/ubuntu-archive-keyring.gpg")):
+        with deployment.root_regular(tool,64<<20):
+            pass
+    expected={"bind9-dnsutils","bind9-host","bind9-libs",
+              "libedit2","libidn2-0","libkrb5-3","libgssapi-krb5-2","libkrb5support0","libk5crypto3",
+              "libkeyutils1","libjson-c5","liblmdb0","libmaxminddb0","libnghttp2-14","libuv1t64",
+              "libxml2","libicu74","libbsd0","libmd0","libfstrm0","libprotobuf-c1","liburcu8t64"}
+    with tempfile.TemporaryDirectory(prefix="oa-ubuntu-dns-",dir="/var/tmp") as name:
+        outer=Path(name)
+        outer.chmod(0o755)  # APT's dedicated downloader can traverse the temp cache.
+        source=outer/"sources.list"
+        source.write_text(
+            "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main\n"
+            "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble-updates main\n"
+            "deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu noble-security main\n",
+            encoding="ascii")
+        source.chmod(0o644)
+        for d in ("lists","archives"):
+            (outer/d).mkdir(0o755)
+        args=("/usr/bin/apt-get","-o","Dir::Etc::sourcelist="+str(source),
+            "-o","Dir::Etc::sourceparts=/dev/null","-o","Dir::Etc::parts=/dev/null","-o","Dir::Etc::main=/dev/null",
+            "-o","Dir::State::Lists="+str(outer/"lists"),"-o","Dir::Cache::Archives="+str(outer/"archives"),
+            "-o","Dir::Cache::pkgcache=","-o","Dir::Cache::srcpkgcache=","-o","Acquire::Languages=none",
+            "-o","Acquire::AllowInsecureRepositories=false","-o","Acquire::Check-Valid-Until=true",
+            "-o","Acquire::https::Verify-Peer=true","-o","Acquire::https::Verify-Host=true",
+            "-o","APT::Get::AllowUnauthenticated=false","-o","Acquire::Retries=1")
+        def apt(*mode):
+            result=subprocess.run([*args,*mode],env={**ENV,"DEBIAN_FRONTEND":"noninteractive"},
+                stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=360)
+            require(result.returncode==0,"Could not prepare the signed Canonical Ubuntu DNS client.")
+            return result.stdout.decode("utf-8",errors="replace")
+        apt("update")
+        plan=apt("-s","--no-install-recommends","--no-remove","--no-upgrade","install","bind9-dnsutils")
+        programs={m.group(1).split(":",1)[0] for m in re.finditer(r"(?m)^Inst ([^\s]+)",plan)}
+        require("bind9-dnsutils" in programs and programs<=expected and
+                not re.search(r"(?m)^(?:Remv|Inst\s+[^\s]+\s+\[[^\]]+\]\s+\()",plan),
+                "DNS prerequisite would change unrelated installed Ubuntu packages.")
+        apt("--assume-yes","--no-install-recommends","--no-remove","--no-upgrade","install","bind9-dnsutils")
+    require(dig.is_file() and os.access(dig,os.X_OK),"The signed Ubuntu DNS client is not ready.")
 
 
 def first_password():
@@ -402,6 +452,10 @@ def main(argv=None):
                 result={"stage":"not-yet-prepared","hostname":target.host,"services_started":False}
             else:
                 if runtime is None:
+                    check_fresh(target,require_dig=False)
+                    require(not any(exists(p) for p in (APP,ACME,ROOT,LOGIN,CERT,CA,ETC,EDGE,UI)) or exists(BOOT),
+                            "Foreign OPS paths exist; not provisioning dependencies or overwriting data.")
+                    ensure_dns_client()
                     d=check_fresh(target)
                     result=initialize(target,a.sha256,manifest,files)
                     result.update(dns_ready=d[0],dns_reason=d[1])
