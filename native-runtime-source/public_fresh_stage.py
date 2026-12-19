@@ -281,7 +281,8 @@ def ensure_dns_client():
     # DNS is required for both preflight and normal ACME. Do not pull the
     # BIND daemon or update unrelated packages. The trusted OS vendor supplies
     # this CLI; do not bundle ambiguously licensed DNS binary data.
-    for tool in (Path("/usr/bin/apt-get"),Path("/usr/share/keyrings/ubuntu-archive-keyring.gpg")):
+    for tool in (Path("/usr/bin/apt-get"),Path("/usr/bin/apt-config"),
+                 Path("/usr/share/keyrings/ubuntu-archive-keyring.gpg")):
         with deployment.root_regular(tool,64<<20):
             pass
     expected={"bind9-dnsutils","bind9-host","bind9-libs",
@@ -300,15 +301,50 @@ def ensure_dns_client():
         source.chmod(0o644)
         for d in ("lists","archives"):
             (outer/d).mkdir(0o755)
-        args=("/usr/bin/apt-get","-o","Dir::Etc::sourcelist="+str(source),
-            "-o","Dir::Etc::sourceparts=/dev/null","-o","Dir::Etc::parts=/dev/null","-o","Dir::Etc::main=/dev/null",
-            "-o","Dir::State::Lists="+str(outer/"lists"),"-o","Dir::Cache::Archives="+str(outer/"archives"),
-            "-o","Dir::Cache::pkgcache=","-o","Dir::Cache::srcpkgcache=","-o","Acquire::Languages=none",
-            "-o","Acquire::AllowInsecureRepositories=false","-o","Acquire::Check-Valid-Until=true",
-            "-o","Acquire::https::Verify-Peer=true","-o","Acquire::https::Verify-Host=true",
-            "-o","APT::Get::AllowUnauthenticated=false","-o","APT::Update::Error-Mode=any","-o","Acquire::Retries=1")
+        # APT_CONFIG is processed before Ubuntu's global apt.conf.d. CLI
+        # -o flags alone are too late to prevent host-wide pre/post hooks.
+        parts=outer/"empty-config-parts"
+        sourceparts=outer/"empty-source-parts"
+        parts.mkdir(0o755);sourceparts.mkdir(0o755)
+        main=outer/"empty-main.conf"
+        main.touch(mode=0o600)
+        config=outer/"initial-apt.conf"
+        settings={
+            "Dir::Etc::main":str(main),
+            "Dir::Etc::parts":str(parts),
+            "Dir::Etc::sourcelist":str(source),
+            "Dir::Etc::sourceparts":str(sourceparts),
+            "Dir::State::Lists":str(outer/"lists"),
+            "Dir::Cache::Archives":str(outer/"archives"),
+            "Dir::Cache::pkgcache":"",
+            "Dir::Cache::srcpkgcache":"",
+            "Acquire::Languages":"none",
+            "Acquire::AllowInsecureRepositories":"false",
+            "Acquire::Check-Valid-Until":"true",
+            "Acquire::https::Verify-Peer":"true",
+            "Acquire::https::Verify-Host":"true",
+            "APT::Get::AllowUnauthenticated":"false",
+            "APT::Update::Error-Mode":"any",
+            "Acquire::Retries":"1"
+        }
+        config.write_text("".join(f'{key} "{value}";\\n' for key,value in settings.items()),encoding="ascii")
+        config.chmod(0o600)
+        env={**ENV,"DEBIAN_FRONTEND":"noninteractive","APT_CONFIG":str(config)}
+        probe=subprocess.run(("/usr/bin/apt-config","dump"),env=env,stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=12)
+        require(probe.returncode==0 and len(probe.stdout)<=262144,"Could not verify the isolated Ubuntu APT configuration.")
+        settings_seen={}
+        forbidden=("pre-invoke","post-invoke","pre-install-pkgs","proxy-auto-detect")
+        for row in probe.stdout.decode("utf-8",errors="strict").splitlines():
+            key,sep,value=row.partition(" ")
+            folded=key.casefold()
+            require(not any(item in folded for item in forbidden),"Host-wide APT actions are not allowed in setup.")
+            if sep:
+                settings_seen[folded]=value
+        require(all(settings_seen.get(key.casefold())==f'"{value}";' for key,value in settings.items()),
+                "Initial APT policy differs from the required isolated vendor settings.")
         def apt(*mode):
-            result=subprocess.run([*args,*mode],env={**ENV,"DEBIAN_FRONTEND":"noninteractive"},
+            result=subprocess.run(["/usr/bin/apt-get",*mode],env=env,
                 stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=360)
             require(result.returncode==0,"Could not prepare the signed Canonical Ubuntu DNS client.")
             return result.stdout.decode("utf-8",errors="replace")
