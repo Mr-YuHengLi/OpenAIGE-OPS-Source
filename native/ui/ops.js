@@ -3288,9 +3288,10 @@ async function siteForm(k,quick=false){
  const draft=!s&&!quick?{blocked:false,loading:false,revision:undefined,sites:null}:null;
  let gate,reload,note;
  const heading=quick?title('切换运行环境',s.domains[0]+' · '+(s.upstream?'反向代理':ops80EngineName(kindOf(s),s))+' · '+siteStatus(s)):
-  title(s?'设置网站':'新建网站','首行是主域名。每个域名独立申请、续签证书。')+
+  title(s?'设置网站':'新建网站','首行是主域名。启用自动 HTTPS 后，管理员新增并正确解析的公开域名可自动签发。')+
   area('绑定域名，每行一个','domains',s?.domains.join('\n'),'required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="example.com"')+idInput('站点标识',k);
  modal(heading+sourceFields(s)+(quick?'<small>域名及证书不变。可在「历史版本」回滚。</small>':check('启用网站',s?.enabled??true))+
+  (s&&!quick?'<label class="inline"><input type="checkbox" name="approveCurrentAutoTLS" value="1">为当前绑定的公开域名启用自动 HTTPS（不替换已导入证书）</label>':'')+
   (draft?'<div data-ops-site-draft-review hidden><button type="button" class="quiet" data-ops-site-draft-read>刷新状态，保留草稿</button><small role="status" aria-atomic="true"></small></div>':''),
   async v=>{
    if(draft?.blocked)throw Error('请先刷新服务器状态；当前草稿仍保留。');
@@ -3301,6 +3302,7 @@ async function siteForm(k,quick=false){
    if(domains.length>16||new Set(domains).size!==domains.length)throw Error('最多绑定 16 个域名，请去掉重复项');
    if(!s&&Object.hasOwn(draft?.sites||state.sites,v.name))throw Error('站点标识已在使用，请更换');
    const q={name:quick?k:v.name,edit:!!s,release:s?.release,enabled:quick?s.enabled:!!v.enabled,domains,...sourceData(v,s)};
+   if(s&&!quick&&v.approveCurrentAutoTLS==='1')q.approveCurrentAutoTLS=true;
    if(v.method)q.method=v.method;
    const revision=draft?.revision??state.v;
    if(v.file?.name||v.method==='zip'||(typeChanged&&s.size&&!q.upstream&&!v.method))Object.assign(q,await stagedZip(v.file,s?zipUploadMax:firstZipUploadMax,revision));

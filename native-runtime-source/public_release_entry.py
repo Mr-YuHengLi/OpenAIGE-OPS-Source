@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify an independently trusted OpenAIGE release before any root action."""
 import argparse
+import fcntl
 import hashlib
 import hmac
 import ipaddress
@@ -166,11 +167,43 @@ def validate_manifest(data,tag,commit,verify_only):
     return doc
 
 
+def verify_immutable(data,args,tmp):
+    require(os.getuid()!=0 and os.getuid()==os.geteuid(),"Run immutable verification as a normal user before sudo.")
+    require(sys.platform=="linux" and all((args.github_helper,args.github_helper_sha256,args.github_manifest_sha256)),
+            "Immutable verification requires Linux and independently pinned helper and manifest digests.")
+    require(not args.local_directory,"Immutable verification uses the fixed public release API.")
+    require(HEX.fullmatch(args.github_helper_sha256) and HEX.fullmatch(args.github_manifest_sha256),
+            "Invalid immutable release SHA-256 pins.")
+    require(hmac.compare_digest(sha(data),args.github_manifest_sha256),
+            "Release manifest does not match the independently published pin.")
+    helper=file(args.github_helper,64<<20)
+    require(hmac.compare_digest(sha(helper),args.github_helper_sha256),"Unexpected immutable verifier bytes.")
+    fd=os.memfd_create("oa-release-verifier",os.MFD_CLOEXEC|os.MFD_ALLOW_SEALING)
+    try:
+        with os.fdopen(os.dup(fd),"wb") as f:
+            f.write(helper)
+        os.fchmod(fd,0o500)
+        fcntl.fcntl(fd,getattr(fcntl,"F_ADD_SEALS",1033),15)  # Linux UAPI: SEAL|SHRINK|GROW|WRITE
+        clean=tmp/"isolated-home";clean.mkdir(mode=0o700)
+        result=subprocess.run((f"/proc/self/fd/{fd}",args.tag,args.source_commit,args.github_manifest_sha256),
+            pass_fds=(fd,),env={**ENV,"HOME":str(clean)},stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=100,check=False)
+        require(result.returncode==0,"GitHub immutable release proof did not verify.")
+    finally:
+        os.close(fd)
+
+
 def verified_release(args,tmp):
     read=(lambda name,limit:file(args.local_directory/name,limit)) if args.local_directory else (
         lambda name,limit:fetch(args.tag,name,limit))
     raw=read(MANIFEST,64<<10)
-    verify_signature(raw,read(SIGNATURE,16<<10),args.trusted_key,args.fingerprint,tmp)
+    if args.github_helper:
+        require(not (args.trusted_key or args.fingerprint),"Pick exactly one release trust path.")
+        verify_immutable(raw,args,tmp)
+    else:
+        require(args.trusted_key and args.fingerprint and not (args.github_helper_sha256 or args.github_manifest_sha256),
+                "Supply the existing trusted key and fingerprint or a complete immutable release pin set.")
+        verify_signature(raw,read(SIGNATURE,16<<10),args.trusted_key,args.fingerprint,tmp)
     doc=validate_manifest(raw,args.tag,args.source_commit,args.verify_only)
     for name,entry in doc["artifacts"].items():
         body=file(Path(__file__).resolve(),entry["bytes"]) if name==BOOTSTRAP else read(name,entry["bytes"])
@@ -253,8 +286,11 @@ def main(argv=None):
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--tag",required=True,help="Exact immutable release tag, not latest.")
     cli.add_argument("--source-commit",required=True,help="Independently pinned exact 40-hex source commit.")
-    cli.add_argument("--trusted-key",type=Path,required=True,help="Previously trusted publisher release public key.")
-    cli.add_argument("--fingerprint",required=True,help="Independently verified publisher SHA256 fingerprint.")
+    cli.add_argument("--trusted-key",type=Path,help="Previously trusted publisher release public key.")
+    cli.add_argument("--fingerprint",help="Independently verified publisher SHA256 fingerprint.")
+    cli.add_argument("--github-helper",type=Path,help="Previously trusted immutable-release helper.")
+    cli.add_argument("--github-helper-sha256",help="Independently verified executable SHA-256.")
+    cli.add_argument("--github-manifest-sha256",help="Independently published release-manifest SHA-256.")
     cli.add_argument("--local-directory",type=Path,help="Offline, already-downloaded release directory.")
     mode=cli.add_mutually_exclusive_group()
     mode.add_argument("--verify-only",action="store_true")
@@ -271,7 +307,7 @@ def main(argv=None):
             signed=verified_release(a,tmp)
             if a.verify_only:
                 print(json.dumps({"tag":a.tag,"source":a.source_commit,"verified_assets":len(FILES),
-                                  "publisher_fingerprint":a.fingerprint,"root_executed":False},sort_keys=True))
+                                  "publisher_fingerprint":a.fingerprint,"immutable_release":bool(a.github_helper),"root_executed":False},sort_keys=True))
                 return 0
             require(os.getuid()!=0 and os.getuid()==os.geteuid(),"Start the verifier as your normal user; it will call sudo only after verification.")
             host,ipv4=target(a)

@@ -733,6 +733,11 @@ def edit_site(s,q,*,source='owner'):
     old=s['sites'].get(key)
     first_publish=old is None
     require(bool(old)==bool(q.get('edit')),'站点已存在或被移除，请刷新')
+    approval=q.get('approveCurrentAutoTLS',False)
+    require(type(approval) is bool,'自动 HTTPS 授权无效')
+    if approval:
+        require(source=='owner' and old is not None and q.get('release')==old['release'],'仅管理员可为当前网站授权自动 HTTPS')
+        require(deployment.issuance().auto_sites,'此安装未启用自动 HTTPS')
     domains=q['domains']
     require(isinstance(domains,list) and 1<=len(domains)<=16,'每个站点绑定 1 至 16 个域名')
     other={d for k,t in s['sites'].items() if k!=key for d in t['domains']}
@@ -792,7 +797,7 @@ def edit_site(s,q,*,source='owner'):
         policy=deployment.issuance()
         if policy.auto_sites:
             for d in domains:
-                if d not in previous_names and d not in policy.domains and not deployment.private_name(d):
+                if d not in enrollments and (d not in previous_names or approval) and d not in policy.domains and not deployment.private_name(d):
                     enrollments[d]=uid()
     if enrollments:old['autoTLS']=enrollments
     else:old.pop('autoTLS',None)

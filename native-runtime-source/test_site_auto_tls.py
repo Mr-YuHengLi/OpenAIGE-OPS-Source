@@ -155,6 +155,36 @@ class AutoSiteCertificates(unittest.TestCase):
         self.assertEqual(self.item(self.ALT)['state'],'disabled')
         self.assertFalse(self.orders)
 
+    def test_owner_explicitly_enrolls_existing_agent_created_domain(self):
+        self.create(source='agent')
+        self.assertEqual(self.item()['state'],'disabled')
+        self.create(edit=True)
+        self.assertEqual(self.item()['state'],'disabled')
+
+        def approve(source='owner', release=None):
+            s=self.sites()
+            release=release if release is not None else s['sites']['demo']['release']
+            return ops.dispatch(s,'site',dict(v=s['v'],name='demo',domains=[self.HOST],
+                enabled=True,edit=True,release=release,approveCurrentAutoTLS=True),source=source)
+
+        with self.assertRaises(ops.Problem): approve(source='agent')
+        with self.assertRaises(ops.Problem): approve(release='stale')
+        self.assertEqual(self.item()['state'],'disabled')
+        approve()
+        token=self.sites()['sites']['demo']['autoTLS'][self.HOST]
+        self.assertEqual(self.item()['state'],'pending')
+        approve()
+        self.assertEqual(self.sites()['sites']['demo']['autoTLS'][self.HOST],token)
+        self.valid_dns=False
+        certs.reconcile()
+        self.assertEqual(self.item()['state'],'dns')
+        self.assertFalse(self.orders)
+        self.valid_dns=True
+        self.time+=900
+        certs.reconcile()
+        self.assertEqual(self.item()['state'],'ready')
+        self.assertEqual(self.orders,[(self.HOST,False,token)])
+
     def test_disabled_then_enable_wakes_start_and_pause_during_order_stops(self):
         self.create(enabled=False)
         self.assertEqual(self.item()['state'],'disabled')
