@@ -65,17 +65,32 @@ writer, nginx/HAProxy instance, firewall rule, site directory, or database.
    first external package is called supported.
 
 
-## Executable private prepare phase
+## Executable private install, resume and status
 
-An independent trusted digest for the exact private stage package is required.
-`verify` does not need root and does not change the host. `prepare` requires an
-interactive root terminal and installs a reserved, disabled runtime layout; it
-does not launch any service, request any certificate, or open a port.
+The default action is install. It requires a trusted digest obtained outside
+the archive and an independently trusted copy of the stage entrypoint. Use the
+same command both to prepare and to resume the exact intended profile.
 
 ~~~shell
-python3 -I -B public_fresh_stage.py verify --domain YOUR_DOMAIN --ipv4 YOUR_IPV4 --bundle PRIVATE_BUNDLE --sha256 TRUSTED_DIGEST
-sudo python3 -I -B public_fresh_stage.py prepare --domain YOUR_DOMAIN --ipv4 YOUR_IPV4 --bundle PRIVATE_BUNDLE --sha256 TRUSTED_DIGEST
+sudo python3 -I -B public_fresh_stage.py --domain YOUR_DOMAIN --ipv4 YOUR_IPV4 --bundle PRIVATE_BUNDLE --sha256 TRUSTED_DIGEST
 ~~~
+
+The command verifies the exact bundle before any host mutation. A first run may
+return a DNS wait (add the displayed A record and no AAAA for this profile) or
+a localhost owner wait. It starts no public management while DNS is pending,
+and the authenticated management listener starts on localhost when a trusted
+certificate is available. Finish the first native owner password change using
+an independently verified SSH localhost forward with the configured hostname
+and standard local 443; never accept a bad certificate. The installed timer
+resumes DNS, proof and trusted bootstrap. It exposes public 443 only after
+current native owner completion and TLS/process evidence passes. Repeat the
+same command to report or continue the verified phase; it does not reinitialize
+account/data or require first-install ports to be free on an exact resume.
+
+The launch command with `--status` reads the exact installed phase, first safe
+block or local listener state without starting services. The `verify` action
+is unprivileged archive-only. The `prepare` action prepares a strictly
+inactive layout and does not enroll automatic public activation.
 
 This is not a publicly offered install command. In particular, **prepare is not
 upgrade**. The protected role stage refuses existing layouts and unrecognized

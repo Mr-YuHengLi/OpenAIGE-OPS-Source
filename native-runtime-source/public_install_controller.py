@@ -44,6 +44,7 @@ CERT_UNIT="oa-ops-public-certs.service"
 SITES=("oa-ops-public-sites.service","oa-ops-public-sites-tls.service")
 LOOP_TIMER="oa-ops-public-lifecycle.timer"
 INTENT=STATE/"approved-public.json"
+ONBOARD=STATE/"start-public-after-owner.json"
 PREFLIGHT=Path(__file__).resolve().parent/"public-onboarding.py"
 PREFSPEC=spec_from_file_location("oa_installed_preflight",PREFLIGHT)
 preflight=module_from_spec(PREFSPEC)
@@ -246,40 +247,76 @@ class ManagedBootstrap:
         ok,reason,_=preflight.check_dns(self.target())
         return ok,reason
 
-    def has_public_intent(self):
-        if not os.path.lexists(INTENT):
+    def request_value(self,scope):
+        return {"schema":1,"scope":scope,"package":self.package,
+                "host":self.host,"ipv4":self.ipv4}
+
+    def approved(self,path,scope):
+        if not os.path.lexists(path):
             return False
-        j=protected_json(INTENT)
-        require(j==self.expected_intent() and stat.S_IMODE(INTENT.lstat().st_mode)==0o600,
+        j=protected_json(path)
+        require(j==self.request_value(scope) and stat.S_IMODE(path.lstat().st_mode)==0o600,
                 "EDGE_INSTALL_PUBLIC_INTENT_MISMATCH")
         return True
 
-    def expected_intent(self):
-        return {"schema":1,"scope":"owner-approved-public","package":self.package,
-                "host":self.host,"ipv4":self.ipv4}
+    def has_public_intent(self):
+        return self.approved(INTENT,"owner-approved-public")
 
-    def remember_public(self):
-        if self.has_public_intent():
+    def conditional_enrollment(self):
+        return self.approved(ONBOARD,"start-public-only-after-local-owner-verification")
+
+    def remember(self,dest,scope):
+        if self.approved(dest,scope):
             return
         f,p=tempfile.mkstemp(prefix=".approve-public-",dir=STATE)
-        path=Path(p)
-        created=False
+        path=Path(p);created=False
         try:
             with os.fdopen(f,"wb") as out:
                 os.fchmod(out.fileno(),0o600)
-                out.write(json.dumps(self.expected_intent(),sort_keys=True,separators=(",",":")).encode())
+                out.write(json.dumps(self.request_value(scope),sort_keys=True,separators=(",",":")).encode())
                 out.flush();os.fsync(out.fileno())
-            os.link(path,INTENT)
-            created=True
-            path.unlink()
-            edge._sync(STATE)
+            os.link(path,dest);created=True
+            path.unlink();edge._sync(STATE)
         except BaseException:
             if created:
-                INTENT.unlink(missing_ok=True)
+                dest.unlink(missing_ok=True)
                 edge._sync(STATE)
             raise
         finally:
             path.unlink(missing_ok=True)
+
+    def witness_public(self,store):
+        result=public_edge_activate.activate_public(store,self.callbacks,current_private=lambda:self.view("local"),
+                   intended_public=lambda:self.view("public"),qualify=self.qualify,probe_proof=self.probe)
+        try:
+            self.remember(INTENT,"owner-approved-public")
+        except BaseException:
+            try:
+                self.apply(store,"local")
+            except BaseException:
+                systemd.ctl("stop",systemd.PROXY)
+                systemd.await_ready(lambda:not systemd.active(systemd.PROXY) and systemd.no_listener(443),
+                                    "EDGE_INSTALL_PUBLIC_STOP_NOT_WITNESSED")
+            raise
+        return result
+
+    def status(self):
+        # No state transition, start/enable/stop, or signing action here.
+        visible=systemd.listens(443,"00000000",pwd.getpwnam("oa-edge").pw_uid)
+        local=systemd.listens(443,"0100007F",pwd.getpwnam("oa-edge").pw_uid)
+        dns,reason=self.dns()
+        if any(os.path.lexists(STATE/n) for n in ("pending.json","finishing.json")):
+            phase="recovery-required"
+        elif visible and self.has_public_intent():
+            phase="public-listener-observed"
+        elif local:
+            phase="localhost-owner-ready"
+        elif not dns:
+            phase="waiting-for-direct-ipv4"
+        else:
+            phase="prepared-certificate-or-owner-pending"
+        return {**self.report(phase),"public_https":bool(visible and self.has_public_intent()),
+                "dns_reason":reason,"public_reachability_verified":False}
 
     def initial_or_refresh(self):
         ok,reason=self.dns()
@@ -322,20 +359,30 @@ class ManagedBootstrap:
         # Rebuild trusted loopback first every time the owned service is down.
         self.apply(store,"local")
         if not allowed:
-            return {**self.report("localhost-owner-ready"),
-                    "next":"Rotate the owner password through a verified SSH localhost forward; then run activate."}
-        result=public_edge_activate.activate_public(store,self.callbacks,current_private=lambda:self.view("local"),
-                   intended_public=lambda:self.view("public"),qualify=self.qualify,probe_proof=self.probe)
+            if not self.conditional_enrollment():
+                return {**self.report("localhost-owner-ready"),"automatic_publication_requested":False}
+            try:
+                self.qualify()
+            except guard.ActivationRefused:
+                # No owner hash or session is exposed; a true first owner has
+                # not yet completed the verified localhost ceremony.
+                return {**self.report("localhost-owner-ready"),"automatic_publication_requested":True,
+                        "next":"Finish owner password change through a verified SSH localhost forward."}
+        result=self.witness_public(store)
         systemd.ctl("start","--no-block",CERT_UNIT)
-        return {**self.report("public"),"generation":result.generation,"public_requalified":True}
+        return {**self.report("public"),"generation":result.generation,"public_requalified":allowed,
+                "public_after_owner_completion":bool(not allowed)}
 
     def report(self,phase):
         return {"stage":phase,"domain":self.host,"ipv4":self.ipv4, "public_https":phase=="public"}
 
     def run(self,step):
+        if step=="status":
+            return self.status()
         if step in ("enroll","resume"):
             if step=="enroll":
                 self.shell_units()
+                self.remember(ONBOARD,"start-public-only-after-local-owner-verification")
                 systemd.ctl("enable","--now",LOOP_TIMER)
             return self.initial_or_refresh()
         # Do not maintain public services while an unreviewed interrupted
@@ -365,26 +412,14 @@ class ManagedBootstrap:
             # Timer enrollment must finish before any new wildcard bind.
             # Even if it wakes now it cannot become a second root writer.
             systemd.ctl("enable","--now",LOOP_TIMER)
-            result=public_edge_activate.activate_public(store,self.callbacks,current_private=lambda:self.view("local"),
-                       intended_public=lambda:self.view("public"),qualify=self.qualify,probe_proof=self.probe)
-            try:
-                self.remember_public()
-            except BaseException:
-                # An unwitnessed publish/boot receipt is never left exposed.
-                try:
-                    self.apply(store,"local")
-                except BaseException:
-                    systemd.ctl("stop",systemd.PROXY)
-                    systemd.await_ready(lambda:not systemd.active(systemd.PROXY) and systemd.no_listener(443),
-                                        "EDGE_INSTALL_PUBLIC_STOP_NOT_WITNESSED")
-                raise
+            result=self.witness_public(store)
             return {**self.report("public"),"generation":result.generation,"persistent_public_boot":True}
         raise LifecycleRefused("EDGE_INSTALL_STEP_UNKNOWN")
 
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("step",choices=("prime","owner","activate","enroll","resume"))
+    p.add_argument("step",choices=("prime","owner","activate","enroll","resume","status"))
     a=p.parse_args(argv)
     try:
         with lock():

@@ -364,9 +364,27 @@ def initialize(target,which,manifest,files):
             "data_layout_separate":True,"services_started":False,"public_tls_enabled":False}
 
 
+def prepared_release(target,which):
+    if not exists(BOOT):
+        return None
+    require(os.getuid()==os.geteuid()==0,"Inspect installed state from a root terminal.")
+    j=json.loads(read_regular(BOOT,8192,uid=0,mode=0o600),object_pairs_hook=deployment.pairs)
+    require(type(j) is dict and (j.get("schema"),j.get("host"),j.get("ipv4"),j.get("package"))==
+            (1,target.host,target.ipv4,which),"Existing prepare belongs to another hostname, address or package.")
+    require(j.get("phase") in ("staging","prepared"),"Unexpected prepared record.")
+    if j["phase"]=="staging":
+        return None
+    release=APP/"releases"/which
+    deployment.root_tree(release/"public_install_controller.py")
+    require((APP/"current").is_symlink() and os.readlink(APP/"current")=="releases/"+which,
+            "Existing release is not the independently qualified current program.")
+    return release
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action",choices=("verify","prepare","install"))
+    p.add_argument("action",nargs="?",default="install",choices=("verify","prepare","install","status"))
+    p.add_argument("--status",action="store_true",help="Observe the matched current stage without starting a service.")
     source=p.add_mutually_exclusive_group(required=True)
     source.add_argument("--domain")
     source.add_argument("--panel-host")
@@ -377,16 +395,30 @@ def main(argv=None):
     try:
         target=onboarding.Target.from_inputs(a.domain,a.panel_host,a.ipv4)
         manifest,files=qualify_bundle(a.bundle,a.sha256)
-        if a.action in ("prepare","install"):
+        action="status" if a.status else a.action
+        if action in ("install","status"):
+            runtime=prepared_release(target,a.sha256)
+            if runtime is None and action=="status":
+                result={"stage":"not-yet-prepared","hostname":target.host,"services_started":False}
+            else:
+                if runtime is None:
+                    d=check_fresh(target)
+                    result=initialize(target,a.sha256,manifest,files)
+                    result.update(dns_ready=d[0],dns_reason=d[1])
+                    runtime=prepared_release(target,a.sha256)
+                else:
+                    result={"stage":"matching-prepared-scope","hostname":target.host}
+                require(runtime is not None,"No exact prepared runtime was found.")
+                controller=runtime/"public_install_controller.py"
+                require(all(digest(read_regular(runtime/name,FILE_MAX,uid=0))==sha
+                            for name,sha in manifest["entries"].items()),
+                        "Installed managed program differs from independently verified archive.")
+                response=cmd("/usr/bin/python3","-I","-B",controller,"enroll" if action=="install" else "status")
+                result["lifecycle"]=json.loads(response)
+        elif action=="prepare":
             d=check_fresh(target)
             result=initialize(target,a.sha256,manifest,files)
             result.update(dns_ready=d[0],dns_reason=d[1])
-            if a.action=="install":
-                # The exact pinned controller enables only an owned resume timer.
-                # Without public DNS or owner completion, it stays non-public.
-                released=APP/"releases"/a.sha256
-                response=cmd("/usr/bin/python3","-I","-B",released/"public_install_controller.py","enroll")
-                result["lifecycle"]=json.loads(response)
         else:
             result={"stage":"bundle-matches-requested-digest","hostname":target.host,"program_sha256":a.sha256,
                     "services_started":False,"public_tls_enabled":False}
