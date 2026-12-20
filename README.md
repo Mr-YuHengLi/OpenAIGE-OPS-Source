@@ -1,6 +1,6 @@
 # 烛龙面板 · OpenAIGE OPS
 
-[简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/Mr-YuHengLi/OpenAIGE-OPS-Source/releases)
+[简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/Mr-YuHengLi/OpenAIGE-OPS-Source/releases) · [体验反馈 / Feedback](https://github.com/Mr-YuHengLi/OpenAIGE-OPS-Source/issues/1)
 
 A server control panel for publishing sites, managing files and services, and automating TLS certificate renewal. Operators can connect agents through MCP where configured.
 
