@@ -1962,6 +1962,7 @@ function readiness(ops){
  return ops.readiness==='ready'?'核验有效至 '+stamp(ops.validUntil).slice(-8):hint[ops.readiness]||'需要重新核验'
 }
 function clientPanel(data){
+ const mcpDownloadNotice=Array.isArray(data.installers)&&data.installers.length?'':'<p class="usageNote" role="status">当前安装未附带可校验的 MCP 客户端，暂不能一键安装。已有接入与授权不受影响。</p>';
  const clients=data.items;
  if(requestedSlot&&clients.some(x=>x.slot===requestedSlot&&x.pair?.fingerprint)){
   clientSlot=requestedSlot;requestedSlot='';clearPair()
@@ -1971,7 +1972,7 @@ function clientPanel(data){
  const picker=c?'<label class="agentSelect">接入名册<select id="agentSelect" aria-label="当前智能体">'+clients.map(x=>option(x.slot,clientName(x)+' · '+clientState(x)+(x.slot==='dot'?' · Dot':clientName(x).endsWith(x.slot.slice(0,6))?'':' · '+x.slot.slice(0,6)),clientSlot)).join('')+'</select></label>':'';
  const create=clients.filter(x=>x.slot!=='dot').length<data.limit?button('新增智能体','agentcreate'):tag('名册已满');
  const header=block('<div class="clientPicker">'+picker+'<div class="clientPickerActions">'+
-  button(c&&c.slot!=='dot'&&c.scope&&!c.unavailable?'编辑权限':'权限','agent-permissions',c?.slot||'','primary') +create+'</div></div>','roster');
+  button(c&&c.slot!=='dot'&&c.scope&&!c.unavailable?'编辑权限':'权限','agent-permissions',c?.slot||'','primary') +create+'</div>'+mcpDownloadNotice+'</div>','roster');
  const restore=data.removedDot?'<details class="manualAgent"><summary>已移除的接入</summary>'+button('重新添加 Dot','agentreadd','dot','quiet')+'</details>':'';
  const history=block(panelTitle('接入审计',button('全部记录','agentaudit',c?.slot||''))+(c?.auditGap?'<p>归档有缺口，请检查存储空间与审计文件。</p>':'')+agentLog(data.events)+(c&&!c.unavailable?button('仅看当前智能体','clientaudit',c.slot):'')+restore);
  if(!c){clearPair();return header+block(title('还没有智能体','先新增智能体，再把安装指令发给它。收到申请后核对完整指纹。'))+history}
