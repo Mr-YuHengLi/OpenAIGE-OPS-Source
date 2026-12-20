@@ -4,7 +4,9 @@
 
 A server control panel for publishing sites, managing files and services, and automating TLS certificate renewal. Operators can connect agents through MCP where configured.
 
-**Current release: 1.1.6, native Linux source.** Ubuntu 24.04 x86-64 is the verified build environment. This release does not ship a signed installer, a one-command setup, or a supported in-place upgrade. The public tree uses an OPS wordmark instead of private deployment artwork.
+The public install candidate does not bundle a verifiable MCP client. One-click client setup is unavailable unless this deployment provides a verified client catalog. Existing authorized integrations are unchanged.
+
+**1.1.7 candidate · native Linux source. Stable release: 1.1.6.** Ubuntu 24.04 x86-64 is the verified build environment. This release does not ship a signed installer, a one-command setup, or a supported in-place upgrade. The public tree uses an OPS wordmark instead of private deployment artwork.
 
 - **Trying it on a clean Ubuntu host?** See the [local fresh-install preview](https://github.com/Mr-YuHengLi/OpenAIGE-OPS-Source/releases/tag/v1.1.6-local.1). It is separate from the stable source release and does not expose the panel publicly.
 - **Trying it on an already configured server?** See [first login and first site](docs/GETTING_STARTED.md#english).

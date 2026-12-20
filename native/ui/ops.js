@@ -1962,6 +1962,7 @@ function readiness(ops){
  return ops.readiness==='ready'?'核验有效至 '+stamp(ops.validUntil).slice(-8):hint[ops.readiness]||'需要重新核验'
 }
 function clientPanel(data){
+ const mcpDownloadNotice=Array.isArray(data.installers)&&data.installers.length?'':'<p class="usageNote" role="status">当前安装未附带可校验的 MCP 客户端，暂不能一键安装。已有接入与授权不受影响。</p>';
  const clients=data.items;
  if(requestedSlot&&clients.some(x=>x.slot===requestedSlot&&x.pair?.fingerprint)){
   clientSlot=requestedSlot;requestedSlot='';clearPair()
@@ -1971,7 +1972,7 @@ function clientPanel(data){
  const picker=c?'<label class="agentSelect">接入名册<select id="agentSelect" aria-label="当前智能体">'+clients.map(x=>option(x.slot,clientName(x)+' · '+clientState(x)+(x.slot==='dot'?' · Dot':clientName(x).endsWith(x.slot.slice(0,6))?'':' · '+x.slot.slice(0,6)),clientSlot)).join('')+'</select></label>':'';
  const create=clients.filter(x=>x.slot!=='dot').length<data.limit?button('新增智能体','agentcreate'):tag('名册已满');
  const header=block('<div class="clientPicker">'+picker+'<div class="clientPickerActions">'+
-  button(c&&c.slot!=='dot'&&c.scope&&!c.unavailable?'编辑权限':'权限','agent-permissions',c?.slot||'','primary') +create+'</div></div>','roster');
+  button(c&&c.slot!=='dot'&&c.scope&&!c.unavailable?'编辑权限':'权限','agent-permissions',c?.slot||'','primary') +create+'</div>'+mcpDownloadNotice+'</div>','roster');
  const restore=data.removedDot?'<details class="manualAgent"><summary>已移除的接入</summary>'+button('重新添加 Dot','agentreadd','dot','quiet')+'</details>':'';
  const history=block(panelTitle('接入审计',button('全部记录','agentaudit',c?.slot||''))+(c?.auditGap?'<p>归档有缺口，请检查存储空间与审计文件。</p>':'')+agentLog(data.events)+(c&&!c.unavailable?button('仅看当前智能体','clientaudit',c.slot):'')+restore);
  if(!c){clearPair();return header+block(title('还没有智能体','先新增智能体，再把安装指令发给它。收到申请后核对完整指纹。'))+history}
@@ -3288,9 +3289,10 @@ async function siteForm(k,quick=false){
  const draft=!s&&!quick?{blocked:false,loading:false,revision:undefined,sites:null}:null;
  let gate,reload,note;
  const heading=quick?title('切换运行环境',s.domains[0]+' · '+(s.upstream?'反向代理':ops80EngineName(kindOf(s),s))+' · '+siteStatus(s)):
-  title(s?'设置网站':'新建网站','首行是主域名。每个域名独立申请、续签证书。')+
+  title(s?'设置网站':'新建网站','首行是主域名。启用自动 HTTPS 后，管理员新增并正确解析的公开域名可自动签发。')+
   area('绑定域名，每行一个','domains',s?.domains.join('\n'),'required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="example.com"')+idInput('站点标识',k);
  modal(heading+sourceFields(s)+(quick?'<small>域名及证书不变。可在「历史版本」回滚。</small>':check('启用网站',s?.enabled??true))+
+  (s&&!quick?'<label class="inline"><input type="checkbox" name="approveCurrentAutoTLS" value="1">为当前绑定的公开域名启用自动 HTTPS（不替换已导入证书）</label>':'')+
   (draft?'<div data-ops-site-draft-review hidden><button type="button" class="quiet" data-ops-site-draft-read>刷新状态，保留草稿</button><small role="status" aria-atomic="true"></small></div>':''),
   async v=>{
    if(draft?.blocked)throw Error('请先刷新服务器状态；当前草稿仍保留。');
@@ -3301,6 +3303,7 @@ async function siteForm(k,quick=false){
    if(domains.length>16||new Set(domains).size!==domains.length)throw Error('最多绑定 16 个域名，请去掉重复项');
    if(!s&&Object.hasOwn(draft?.sites||state.sites,v.name))throw Error('站点标识已在使用，请更换');
    const q={name:quick?k:v.name,edit:!!s,release:s?.release,enabled:quick?s.enabled:!!v.enabled,domains,...sourceData(v,s)};
+   if(s&&!quick&&v.approveCurrentAutoTLS==='1')q.approveCurrentAutoTLS=true;
    if(v.method)q.method=v.method;
    const revision=draft?.revision??state.v;
    if(v.file?.name||v.method==='zip'||(typeChanged&&s.size&&!q.upstream&&!v.method))Object.assign(q,await stagedZip(v.file,s?zipUploadMax:firstZipUploadMax,revision));
@@ -4036,7 +4039,7 @@ async function act(op,k,trigger){
  case 'clearSites':siteQuery=siteFilter='';view.innerHTML=sitePage();return;
  case 'sitetls':{
   const s=state.sites[k];
-  return modal(title(k+' · 域名与证书','绑定新域名后，独立任务会自动申请证书并续签。')+
+  return modal(title(k+' · 域名与证书','已启用自动 HTTPS 的新域名会在解析通过后申请证书并自动续签；已有外部证书保留。')+
    s.domains.map((d,i)=>{
     const c=state.certs.items.find(x=>x.domain===d);
     return row(h(d)+' '+tag(i?'别名':'主域名'),c?h(c.type+' · '+certHint(c)[0]):'等待首次验证',button('诊断','diagnose',d)+(c?button('证书','certinfo',d):''))
@@ -4053,7 +4056,7 @@ async function act(op,k,trigger){
   return act('diagnose',k);
  case 'toggleSite':{
   const s=state.sites[k];
-  return confirmOp((s.enabled?'暂停':'启用')+k,'仅影响此站点的路由和应用进程。绑定的域名仍会检查证书。','site',{name:k,edit:true,enabled:!s.enabled,domains:s.domains,upstream:s.upstream,runtime:kindOf(s),health:s.health||'/'})
+  return confirmOp((s.enabled?'暂停':'启用')+k,'仅影响此站点的路由和应用进程。暂停期间，新的自动 HTTPS 签发与续签暂停，现有证书保留。','site',{name:k,edit:true,enabled:!s.enabled,domains:s.domains,upstream:s.upstream,runtime:kindOf(s),health:s.health||'/'})
  }
  case 'access':return showLog(k);
  case 'diagnose':return diagnoseDomain(k);

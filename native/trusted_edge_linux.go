@@ -1,30 +1,36 @@
 //go:build linux
 
 package main
+
 import (
- "io"
- "net"
- "net/netip"
- "os"
- "strconv"
- "syscall"
- "time"
+	"net"
+	"net/netip"
+	"os"
+	"strconv"
+	"syscall"
+	"time"
 )
 
-func edgeListener(l net.Listener)(net.Listener,bool) {
- raw:=os.Getenv("OA_EDGE_EXPECTED_UID")
- if tcp,ok:=l.Addr().(*net.TCPAddr);ok {
-  return l,raw==""&&tcp.Port==443
- }
- u,ok:=l.(*net.UnixListener)
- if !ok||u.Addr().Network()!="unix"||u.Addr().String()!="/run/oa-admin-edge/ops-admin.sock"{return nil,false}
- uid,e:=strconv.ParseUint(raw,10,32)
- // Never trust root when supplied instead of the dedicated edge identity.
- if e!=nil||uid==0||uint32(uid)==uint32(os.Geteuid()){return nil,false}
- return BackendListener{u,uint32(uid)},true
+func edgeListener(l net.Listener) (net.Listener, bool) {
+	raw := os.Getenv("OA_EDGE_EXPECTED_UID")
+	protocol := os.Getenv("OA_EDGE_PEER_PROTOCOL")
+	if protocol != "" && protocol != "haproxy-v1" {
+		return nil, false
+	}
+	if tcp, ok := l.Addr().(*net.TCPAddr); ok {
+		return l, raw == "" && protocol == "" && tcp.Port == 443
+	}
+	u, ok := l.(*net.UnixListener)
+	if !ok || u.Addr().Network() != "unix" || u.Addr().String() != "/run/oa-admin-edge/ops-admin.sock" {
+		return nil, false
+	}
+	uid, e := strconv.ParseUint(raw, 10, 32)
+	// Never trust root when supplied instead of the dedicated edge identity.
+	if e != nil || uid == 0 || uint32(uid) == uint32(os.Geteuid()) {
+		return nil, false
+	}
+	return BackendListener{UnixListener: u, EdgeUID: uint32(uid), HAProxyV1: protocol == "haproxy-v1"}, true
 }
-
-var magic = []byte{'O', 'A', 'P', '1'}
 
 func uidOf(c *net.UnixConn, want uint32) bool {
 	raw, e := c.SyscallConn()
@@ -54,7 +60,8 @@ func (r routedPeer) Network() string { return "tcp" }
 type BackendListener struct {
 	*net.UnixListener
 	// Fixed service identity, not an HTTP/header configuration.
-	EdgeUID uint32
+	EdgeUID   uint32
+	HAProxyV1 bool
 }
 
 // Accept pins the kernel UID before consuming a fixed-size binary peer claim.
@@ -70,23 +77,18 @@ func (l BackendListener) Accept() (net.Conn, error) {
 			u.Close()
 			continue
 		}
-		var b [22]byte
 		_ = u.SetReadDeadline(time.Now().Add(2 * time.Second))
-		_, e = io.ReadFull(u, b[:])
-		if e != nil || string(b[:4]) != string(magic) {
-			u.Close()
-			continue
+		var peer netip.AddrPort
+		if l.HAProxyV1 {
+			peer, e = readProxyV1Peer(u)
+		} else {
+			peer, e = edgePeerFromOAP1(u)
 		}
-		var x [16]byte
-		copy(x[:], b[4:20])
-		ip := netip.AddrFrom16(x).Unmap()
-		port := uint16(b[20])<<8 | uint16(b[21])
-		if ip.IsUnspecified() || ip.IsMulticast() || port == 0 {
+		if e != nil {
 			u.Close()
 			continue
 		}
 		_ = u.SetReadDeadline(time.Time{})
-		return &publicPeer{u, netip.AddrPortFrom(ip, port)}, nil
+		return &publicPeer{u, peer}, nil
 	}
 }
-

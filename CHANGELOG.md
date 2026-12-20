@@ -1,5 +1,12 @@
 # 更新记录 / Changelog
 
+## 1.1.7 · 候选 / Unreleased
+
+- 面板会话返回 1.1.7。统一处理监听端口的文本转义。
+- 新装明确区分域名解析、端口占用、证书验证、首次改密与公网实测。不会接管已有服务或手工证书。
+- Session version 1.1.7 and consistent port display escaping. Fresh installs distinguish pending DNS, occupied ports, certificate proof, initial password change and unverified external reachability.
+- Not an in-place upgrade for previous layouts. Public CA and distribution qualification pending.
+
 ## 1.1.6 · 兼容性维护 / Compatibility maintenance
 
 - 部署、站点保存和数据库导入使用小回执上限，不修改上传体积、文件列表或下载数据的上限。

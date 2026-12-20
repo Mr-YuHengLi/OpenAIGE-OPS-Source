@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenAIGE OPS HTTP-01 proof permit expiry
+
+[Service]
+Type=notify
+NotifyAccess=main
+# The installer must replace this fixed candidate path with its verified,
+# immutable installed worker path; never accept a user argument here.
+ExecStart=/usr/bin/python3 -I -B /opt/oa-ops/current/public_proof_expiry.py
+WatchdogSec=6s
+TimeoutStartSec=10s
+RuntimeDirectory=oa-ops-edge
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=no
+UMask=0022
+Restart=on-failure
+RestartSec=1s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/run/oa-ops-edge
