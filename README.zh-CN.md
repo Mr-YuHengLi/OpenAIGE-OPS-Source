@@ -1,6 +1,6 @@
 # 烛龙面板 · OpenAIGE OPS
 
-[English](README.md) · [更新记录](CHANGELOG.md) · [发行页](https://github.com/Mr-YuHengLi/OpenAIGE-OPS-Source/releases)
+[English](README.md) · [更新记录](CHANGELOG.md) · [发行页](https://github.com/Mr-YuHengLi/OpenAIGE-OPS-Source/releases) · [体验反馈](https://github.com/Mr-YuHengLi/OpenAIGE-OPS-Source/issues/1)
 
 一个服务器控制面板，用来发布网站、管理文件和服务，并自动续签 TLS 证书。配置 MCP 后，可接入运维智能体。
 
