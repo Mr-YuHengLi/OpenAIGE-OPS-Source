@@ -1,5 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 60" role="img" aria-label="OPS">
-  <rect x="2" y="2" width="68" height="56" rx="14" fill="#33334d"/>
-  <rect x="2.5" y="2.5" width="67" height="55" rx="13.5" fill="none" stroke="#9090a9" stroke-opacity=".6"/>
-  <path d="M14 23a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v14a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5z M31 42V18h8a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4h-8 M58 18h-6a4 4 0 0 0-4 4v3a5 5 0 0 0 5 5h1a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4h-6" fill="none" stroke="#f3f1ff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="72" height="60" viewBox="0 0 72 60" role="img" aria-label="OPS dragon">
+  <defs><linearGradient id="steel" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#daeeff"/><stop offset=".56" stop-color="#7db6e3"/><stop offset="1" stop-color="#6177bf"/></linearGradient></defs>
+  <path d="M12 3h48l9 9v36l-9 9H12l-9-9V12Z" fill="#182b3d" stroke="#456482" stroke-width="1.5"/>
+  <path d="M13 8h8M59 8h-8M13 52h8M59 52h-8" fill="none" stroke="#829db9" stroke-opacity=".62" stroke-width="1.5" stroke-linecap="square"/>
+  <path d="m13 39 8-12-6-13 14 6 8-12 3 12 8 2 5 6 9 3-3 8-9 2-8-4 6 8-16 7-13-4 12-9-5-6Z" fill="url(#steel)"/>
+  <path d="m21 27 8-7 9 7-7 6 2 7-13 8 12 4-10-3-9-10Z" fill="#4c669c"/>
+  <path d="m44 27 9 3-9 3-4-2Z" fill="#142e43"/>
+  <path d="m55 34 5 1-2 3-5 1" fill="none" stroke="#233a52" stroke-width="1.8"/>
+  <path d="M13 39h7" stroke="#c3e4ff" stroke-width="1.4" stroke-linecap="square"/>
 </svg>

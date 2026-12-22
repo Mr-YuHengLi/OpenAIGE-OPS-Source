@@ -847,8 +847,7 @@ dialog.sshDesktopDialog #form{height:100%}
 
 .agentGrantChecks{display:grid;gap:8px;margin-block:12px;padding:10px;border:1px solid var(--line);border-radius:12px}.agentGrantChecks label{display:flex;align-items:center;gap:8px}.agentGrantChecks input[type=checkbox]{width:18px;height:18px;flex:none;margin:0}.agentGrantChecks small{color:var(--sub)}
 
-.opsWordmark{display:block;width:37px;height:31px;object-fit:contain;flex:none;margin-right:1px;mix-blend-mode:multiply}
-@media(prefers-color-scheme:dark){.opsWordmark{filter:invert(1) grayscale(1);mix-blend-mode:normal}}
+.opsWordmark{display:block;width:37px;height:31px;object-fit:contain;flex:none;margin-right:1px}
 @media(prefers-reduced-motion:no-preference){.opsWordmark{transition:transform .2s ease}.brand:hover .opsWordmark{transform:translateX(2px)}}
 
 /* Host overview only: one compact preview, with independent utilization tones. */
