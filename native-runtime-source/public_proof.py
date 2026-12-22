@@ -12,6 +12,10 @@ from deployment import hostname, private_name
 _PANEL_ROOT = "/var/lib/oa-tls/http"
 _TOKEN_URI = r"^/\.well-known/acme-challenge/(?<oa_token>[A-Za-z0-9_-]{16,180})$"
 _RAW_URI = r"^/\.well-known/acme-challenge/[A-Za-z0-9_-]{16,180}$"
+# Preserve the exact previous configuration when the stock 64-byte bucket fits.
+# On the supported amd64 profile a 47-byte name no longer fits with hash metadata.
+LONG_NAME_HASH = ("    server_names_hash_bucket_size 512;\n"
+                  "    server_names_hash_max_size 1024;\n")
 
 
 def _name(name):
@@ -66,6 +70,7 @@ def _render(panel, sites, listen, proof_root, pid, tmp, synthetic, armed=None):
     known = [check(name) for name in sites]
     if panel in known or len(known) != len(set(known)):
         raise ValueError("duplicate or reserved hostname")
+    hash_line = LONG_NAME_HASH if max(map(len, (panel, *known))) > 46 else ""
     # Set in stand-alone config to avoid loading external snippets/packages.
     # No user directive: run worker and master as the service's non-root UID
     # (nginx inherits only the low-port bind capability from its service).
@@ -75,7 +80,7 @@ pid {pid};
 error_log stderr crit;
 events {{ worker_connections 128; }}
 http {{
-    access_log off;
+{hash_line}    access_log off;
     server_tokens off;
     keepalive_timeout 5s;
     client_header_timeout 5s;

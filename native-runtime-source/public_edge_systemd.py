@@ -29,6 +29,9 @@ EXPIRY = "oa-ops-edge-expiry.service"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 HOSTS = "    acl known_site req.ssl_sni -i "
 MAX_CONFIG = 512 << 10
+# 385 exact names of up to 244 bytes render to under 640 KiB. Keep the TLS
+# limit unchanged. Both templates still require a byte-for-byte match.
+MAX_PROOF_CONFIG = 640 << 10
 PROTECTED = frozenset(("-/var/lib/oa-tls/panel", "-/var/lib/oa-tls/sites",
                        "-/var/lib/oa-login", "-/var/lib/oa-ca", "-/var/lib/oa-ops", "-/run/oa-console"))
 GEN = re.compile(r"[a-f0-9]{64}\Z")
@@ -90,17 +93,21 @@ def service_check(unit, user, exe, start_line, condition=None):
 
 
 def root_config(path):
-    with deployment.root_regular(path, MAX_CONFIG) as f:
-        raw = f.read(MAX_CONFIG + 1)
-    require(len(raw) <= MAX_CONFIG, "EDGE_CONFIGURATION_TOO_LARGE")
+    limit = MAX_PROOF_CONFIG if path.name == "nginx.conf" else MAX_CONFIG
+    with deployment.root_regular(path, limit) as f:
+        raw = f.read(limit + 1)
+    require(len(raw) <= limit, "EDGE_CONFIGURATION_TOO_LARGE")
     return raw
 
 
 def exact_proof(raw, panel):
     """No imports, extra listeners or file paths in an auxiliary validation."""
     names = re.findall(r"(?m)^        server_name ([a-z0-9.-]+);$", raw.decode("ascii"))
-    require(names.count(panel) == 1 and
-            raw == public_proof.render_guarded(panel, [h for h in names if h != panel]).encode("ascii"),
+    require(names.count(panel) == 1, "EDGE_PROOF_CONFIGURATION_NOT_EXACT_TEMPLATE")
+    current = public_proof.render_guarded(panel, [h for h in names if h != panel]).encode("ascii")
+    # Already staged generations can have the old exact template. Accept no
+    # other difference, so recovery/rollback need not adopt a new config.
+    require(raw == current or raw == current.replace(public_proof.LONG_NAME_HASH.encode("ascii"), b"", 1),
             "EDGE_PROOF_CONFIGURATION_NOT_EXACT_TEMPLATE")
 
 
